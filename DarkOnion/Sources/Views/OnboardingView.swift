@@ -8,6 +8,7 @@ struct OnboardingView: View {
 
     @State private var step: Int = 0
     @State private var selectedPhotoItem: PhotosPickerItem?
+    @Namespace private var langNamespace
 
     private var isLight: Bool { settings.themeMode == .light }
     private var primary: Color { ThemePalette.primaryText(highContrast: true) }
@@ -15,79 +16,79 @@ struct OnboardingView: View {
     private var cardBg: Color { ThemePalette.surface(mode: settings.themeMode) }
 
     var body: some View {
-        ZStack {
-            WallpaperBackdrop(settings: settings)
-
-            VStack(spacing: 0) {
-                // Progress Dots + Skip
-                HStack {
-                    HStack(spacing: 7) {
-                        ForEach(0..<3, id: \.self) { idx in
-                            Capsule()
-                                .fill(idx == step ? (isLight ? Color.black : Color.white) : primary.opacity(0.22))
-                                .frame(width: idx == step ? 24 : 7, height: 7)
-                                .animation(.spring(response: 0.3, dampingFraction: 0.8), value: step)
-                        }
-                    }
-                    Spacer()
-                    if step < 2 {
-                        Button(L10n.t("Пропустить", "Skip")) {
-                            finishOnboarding()
-                        }
-                        .font(ThemePalette.uiFont(14, weight: .medium))
-                        .foregroundStyle(secondary)
+        VStack(spacing: 0) {
+            // Progress Dots + Skip
+            HStack {
+                HStack(spacing: 7) {
+                    ForEach(0..<3, id: \.self) { idx in
+                        Capsule()
+                            .fill(idx == step ? (isLight ? Color.black : Color.white) : primary.opacity(0.22))
+                            .frame(width: idx == step ? 24 : 7, height: 7)
+                            .animation(.spring(response: 0.3, dampingFraction: 0.8), value: step)
                     }
                 }
-                .padding(.horizontal, 22)
-                .padding(.top, 14)
-
-                // Step Content
-                TabView(selection: $step) {
-                    stepWelcome.tag(0)
-                    stepAppearance.tag(1)
-                    stepSetup.tag(2)
-                }
-                .tabViewStyle(.page(indexDisplayMode: .never))
-                .animation(.spring(response: 0.36, dampingFraction: 0.86), value: step)
-
-                // Bottom Navigation Action Bar
-                HStack(spacing: 12) {
-                    if step > 0 {
-                        Button {
-                            Haptics.light()
-                            withAnimation { step -= 1 }
-                        } label: {
-                            Image(systemName: "chevron.left")
-                                .font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(primary)
-                                .frame(width: 52, height: 52)
-                                .background(LiquidGlassBackground(shape: Circle(), tintOpacity: settings.glassOpacity, interactive: true))
-                        }
-                        .buttonStyle(LiquidPressStyle())
+                Spacer()
+                if step < 2 {
+                    Button(L10n.t("Пропустить", "Skip")) {
+                        finishOnboarding()
                     }
+                    .font(ThemePalette.uiFont(14, weight: .medium))
+                    .foregroundStyle(secondary)
+                }
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 12)
 
+            // Step Content
+            TabView(selection: $step) {
+                stepWelcome.tag(0)
+                stepAppearance.tag(1)
+                stepSetup.tag(2)
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .animation(.spring(response: 0.36, dampingFraction: 0.86), value: step)
+            .animation(.easeInOut(duration: 0.36), value: settings.language)
+
+            // Bottom Navigation Action Bar
+            HStack(spacing: 12) {
+                if step > 0 {
                     Button {
-                        Haptics.medium()
-                        if step < 2 {
-                            withAnimation { step += 1 }
-                        } else {
-                            finishOnboarding()
-                        }
+                        Haptics.light()
+                        withAnimation { step -= 1 }
                     } label: {
-                        Text(step < 2 ? L10n.t("Далее", "Continue") : L10n.t("Начать пользоваться", "Start Browsing"))
-                            .font(ThemePalette.uiFont(16, weight: .bold))
-                            .foregroundStyle(isLight ? .white : .black)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 52)
-                            .background(Capsule().fill(isLight ? Color.black : Color.white))
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(primary)
+                            .frame(width: 52, height: 52)
+                            .background(LiquidGlassBackground(shape: Circle(), tintOpacity: settings.glassOpacity, interactive: true))
                     }
                     .buttonStyle(LiquidPressStyle())
                 }
-                .padding(.horizontal, 22)
-                .padding(.bottom, 22)
-                .padding(.top, 10)
+
+                Button {
+                    Haptics.medium()
+                    if step < 2 {
+                        withAnimation { step += 1 }
+                    } else {
+                        finishOnboarding()
+                    }
+                } label: {
+                    Text(step < 2 ? L10n.t("Далее", "Continue") : L10n.t("Начать пользоваться", "Start Browsing"))
+                        .font(ThemePalette.uiFont(16, weight: .bold))
+                        .foregroundStyle(isLight ? .white : .black)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 52)
+                        .background(Capsule().fill(isLight ? Color.black : Color.white))
+                        .contentTransition(.opacity)
+                }
+                .buttonStyle(LiquidPressStyle())
             }
+            .padding(.horizontal, 22)
+            .padding(.bottom, 14)
+            .padding(.top, 8)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { WallpaperBackdrop(settings: settings) }
         .preferredColorScheme(ThemePalette.colorScheme)
     }
 
@@ -95,14 +96,14 @@ struct OnboardingView: View {
 
     private var stepWelcome: some View {
         ScrollView(showsIndicators: false) {
-            VStack(spacing: 22) {
-                Spacer(minLength: 18)
+            VStack(spacing: 20) {
+                Spacer(minLength: 10)
 
                 ZStack {
                     Circle()
                         .fill(RadialGradient(colors: [ThemePalette.online.opacity(0.26), .clear], center: .center, startRadius: 8, endRadius: 80))
-                        .frame(width: 140, height: 140)
-                    OnionShieldGlyph(statusColor: ThemePalette.online, size: 64, isLight: isLight, pulsing: true)
+                        .frame(width: 132, height: 132)
+                    OnionShieldGlyph(statusColor: ThemePalette.online, size: 62, isLight: isLight, pulsing: true)
                 }
 
                 VStack(spacing: 8) {
@@ -110,20 +111,49 @@ struct OnboardingView: View {
                         .font(ThemePalette.uiFont(27, weight: .bold))
                         .foregroundStyle(primary)
                         .multilineTextAlignment(.center)
+                        .contentTransition(.opacity)
                     Text(L10n.t("Личный приватный браузер V 1.0 для iPhone: Tor с мостами РФ, AdBlock Premium и закрытые вкладки за Face ID.", "Personal privacy browser V 1.0 for iPhone: Tor with bridges, AdBlock Premium, and Face ID private tabs."))
                         .font(ThemePalette.uiFont(14.5))
                         .foregroundStyle(secondary)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 12)
+                        .contentTransition(.opacity)
                 }
 
-                // Language Picker
-                Picker(L10n.t("Язык", "Language"), selection: $settings.language) {
+                // Smooth Sliding Language Switcher
+                HStack(spacing: 4) {
                     ForEach(AppLanguage.allCases) { lang in
-                        Text(lang.title).tag(lang)
+                        let isSelected = settings.language == lang
+                        Button {
+                            guard settings.language != lang else { return }
+                            Haptics.selection()
+                            withAnimation(.spring(response: 0.48, dampingFraction: 0.86)) {
+                                settings.language = lang
+                            }
+                        } label: {
+                            ZStack {
+                                if isSelected {
+                                    Capsule()
+                                        .fill(isLight ? Color.white : Color.white.opacity(0.20))
+                                        .shadow(color: Color.black.opacity(isLight ? 0.10 : 0.25), radius: 5, y: 2)
+                                        .matchedGeometryEffect(id: "langPill", in: langNamespace)
+                                }
+                                Text(lang.title)
+                                    .font(ThemePalette.uiFont(14, weight: isSelected ? .semibold : .medium))
+                                    .foregroundStyle(isSelected ? primary : secondary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 9)
+                            }
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
-                .pickerStyle(.segmented)
+                .padding(4)
+                .background(
+                    Capsule()
+                        .fill(isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.09))
+                )
                 .padding(.horizontal, 20)
 
                 // 3 Feature Pillars

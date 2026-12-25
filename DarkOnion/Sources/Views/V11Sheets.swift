@@ -242,67 +242,222 @@ struct OfflineArchiveView: View {
 
 private struct URLItem: Identifiable { let id = UUID(); let url: URL }
 
-// MARK: - OCR & Photo Text Translator Sheet (Apple Vision + Native Translation)
+// MARK: - On-Photo Live Text Translator Sheet (Apple Vision Bounding Boxes + Native Translation)
 
 struct OCRTranslatorSheet: View {
     @ObservedObject var store: BrowserStore
     @ObservedObject var settings: AppSettings
     @Environment(\.dismiss) private var dismiss
     @State private var showTranslationUI = false
+    @State private var showTranslatedOverlay = true
+    @State private var isTranslating = false
+    @State private var statusNote: String?
+    @State private var showTextDrawer = false
+    @State private var translationTrigger = 0
+
+    private var targetLanguageID: String {
+        settings.language == .en ? "en" : "ru"
+    }
+
+    private var hasBlocks: Bool {
+        !store.ocrBlocks.isEmpty
+    }
+
+    private var hasAnyTranslation: Bool {
+        store.ocrBlocks.contains(where: { ($0.translatedText?.isEmpty == false) })
+    }
+
+    private var combinedOutputText: String {
+        if showTranslatedOverlay && hasAnyTranslation {
+            return store.ocrBlocks.map(\.displayText).joined(separator: "\n")
+        }
+        return store.ocrExtractedText
+    }
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 14) {
-                Text(L10n.t("Распознанный текст с изображения (Apple Vision):", "Recognized text from image (Apple Vision):"))
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.secondary)
+            VStack(spacing: 12) {
+                if let image = store.ocrImage {
+                    // Toggle Translation vs Original right above the image
+                    HStack(spacing: 10) {
+                        Picker("", selection: $showTranslatedOverlay) {
+                            Text(L10n.t("Перевод", "Translated")).tag(true)
+                            Text(L10n.t("Оригинал", "Original")).tag(false)
+                        }
+                        .pickerStyle(.segmented)
+                        .disabled(!hasBlocks)
 
-                TextEditor(text: $store.ocrExtractedText)
-                    .font(.system(size: 15))
-                    .scrollContentBackground(.hidden)
-                    .padding(12)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(ThemePalette.surface(mode: settings.themeMode)))
-                    .foregroundStyle(ThemePalette.primaryText(highContrast: true))
+                        if isTranslating {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
 
+                    // Interactive photo canvas with translated text positioned directly over detected bounding boxes
+                    GeometryReader { geo in
+                        let imgSize = image.size
+                        let fit = Self.aspectFitRect(for: imgSize, in: geo.size)
+                        ZStack(alignment: .topLeading) {
+                            Image(uiImage: image)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .frame(width: fit.width, height: fit.height)
+                                .position(x: geo.size.width / 2, y: geo.size.height / 2)
+
+                            if showTranslatedOverlay && hasBlocks {
+                                ForEach(store.ocrBlocks) { block in
+                                    let b = block.boundingBox
+                                    // Vision origin is bottom-left; SwiftUI origin is top-left
+                                    let boxW = max(24, b.width * fit.width)
+                                    let boxH = max(14, b.height * fit.height)
+                                    let cx = fit.minX + b.midX * fit.width
+                                    let cy = fit.minY + (1.0 - b.midY) * fit.height
+                                    let isTranslated = (block.translatedText?.isEmpty == false)
+                                    Text(block.displayText)
+                                        .font(.system(size: max(9, min(20, boxH * 0.72)), weight: .semibold))
+                                        .foregroundStyle(isTranslated ? Color.white : Color.white.opacity(0.95))
+                                        .multilineTextAlignment(.center)
+                                        .lineLimit(3)
+                                        .minimumScaleFactor(0.42)
+                                        .padding(.horizontal, 3)
+                                        .padding(.vertical, 1)
+                                        .frame(width: boxW + 6, height: boxH + 4)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                                .fill(isTranslated ? Color.black.opacity(0.84) : Color(hex: "0A84FF").opacity(0.32))
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                                .strokeBorder(isTranslated ? Color.white.opacity(0.18) : Color(hex: "0A84FF").opacity(0.75), lineWidth: isTranslated ? 0.5 : 0.8)
+                                        )
+                                        .position(x: cx, y: cy)
+                                        .animation(.easeInOut(duration: 0.22), value: block.translatedText)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .background(Color.black.opacity(settings.themeMode == .light ? 0.06 : 0.45))
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .padding(.horizontal, 12)
+
+                    if let statusNote {
+                        Text(statusNote)
+                            .font(ThemePalette.uiFont(11.5))
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 16)
+                    } else if !hasBlocks {
+                        Text(L10n.t("Текст на изображении не найден.", "No text found on image."))
+                            .font(ThemePalette.uiFont(12.5))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if showTextDrawer {
+                        TextEditor(text: .constant(combinedOutputText))
+                            .font(.system(size: 13.5))
+                            .scrollContentBackground(.hidden)
+                            .frame(height: 110)
+                            .padding(8)
+                            .background(RoundedRectangle(cornerRadius: 12).fill(ThemePalette.surface(mode: settings.themeMode)))
+                            .padding(.horizontal, 16)
+                    }
+                } else {
+                    TextEditor(text: $store.ocrExtractedText)
+                        .font(.system(size: 15))
+                        .scrollContentBackground(.hidden)
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 14).fill(ThemePalette.surface(mode: settings.themeMode)))
+                        .foregroundStyle(ThemePalette.primaryText(highContrast: true))
+                        .padding(16)
+                    Spacer()
+                }
+
+                // Bottom Actions
                 HStack(spacing: 10) {
                     Button {
-                        UIPasteboard.general.string = store.ocrExtractedText
+                        UIPasteboard.general.string = combinedOutputText
                         store.showToast(L10n.t("Текст скопирован", "Copied"), symbol: "doc.on.doc", style: .success)
                     } label: {
                         Label(L10n.t("Копировать", "Copy"), systemImage: "doc.on.doc")
+                            .font(ThemePalette.uiFont(13.5, weight: .medium))
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
+                            .padding(.vertical, 11)
                             .background(RoundedRectangle(cornerRadius: 12).fill(ThemePalette.surface(mode: settings.themeMode)))
                     }
                     .foregroundStyle(ThemePalette.primaryText(highContrast: true))
 
+                    if store.ocrImage != nil && hasBlocks {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.22)) { showTextDrawer.toggle() }
+                        } label: {
+                            Image(systemName: showTextDrawer ? "text.bubble.fill" : "text.bubble")
+                                .font(.system(size: 16, weight: .medium))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 11)
+                                .background(RoundedRectangle(cornerRadius: 12).fill(ThemePalette.surface(mode: settings.themeMode)))
+                        }
+                        .foregroundStyle(ThemePalette.primaryText(highContrast: true))
+                    }
+
                     if #available(iOS 17.4, *) {
                         Button {
-                            showTranslationUI = true
+                            if #available(iOS 18.0, *), store.ocrImage != nil, hasBlocks {
+                                showTranslatedOverlay = true
+                                translationTrigger += 1
+                            } else {
+                                showTranslationUI = true
+                            }
                         } label: {
                             Label(L10n.t("Перевести", "Translate"), systemImage: "translate")
-                                .fontWeight(.semibold)
-                                .foregroundStyle(.black)
+                                .font(ThemePalette.uiFont(13.5, weight: .semibold))
+                                .foregroundStyle(.white)
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12)
-                                .background(RoundedRectangle(cornerRadius: 12).fill(ThemePalette.online))
+                                .padding(.vertical, 11)
+                                .background(RoundedRectangle(cornerRadius: 12).fill(Color(hex: "0A84FF")))
                         }
                     }
                 }
-                Spacer()
+                .padding(.horizontal, 16)
+                .padding(.bottom, 12)
             }
-            .padding(16)
             .background(ThemePalette.background(mode: settings.themeMode).ignoresSafeArea())
-            .navigationTitle(L10n.t("Перевод текста с фото", "Photo Text Translator"))
+            .navigationTitle(L10n.t("Перевод на фото", "Photo Translation"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(L10n.t("Готово", "Done")) { dismiss() }
+                        .fontWeight(.semibold)
                 }
             }
             .modifier(TranslationPresentationModifier(isPresented: $showTranslationUI, text: store.ocrExtractedText))
+            .modifier(OnPhotoTranslationModifier(
+                blocks: $store.ocrBlocks,
+                isTranslating: $isTranslating,
+                statusNote: $statusNote,
+                trigger: translationTrigger,
+                targetLangID: targetLanguageID,
+                onFallbackNeeded: { showTranslationUI = true }
+            ))
         }
         .preferredColorScheme(ThemePalette.colorScheme)
+        .onAppear {
+            if store.ocrImage != nil && hasBlocks && !hasAnyTranslation {
+                translationTrigger += 1
+            }
+        }
+    }
+
+    private static func aspectFitRect(for imageSize: CGSize, in containerSize: CGSize) -> CGRect {
+        guard imageSize.width > 0, imageSize.height > 0, containerSize.width > 0, containerSize.height > 0 else {
+            return CGRect(origin: .zero, size: containerSize)
+        }
+        let scale = min(containerSize.width / imageSize.width, containerSize.height / imageSize.height)
+        let w = imageSize.width * scale
+        let h = imageSize.height * scale
+        return CGRect(x: (containerSize.width - w) / 2, y: (containerSize.height - h) / 2, width: w, height: h)
     }
 }
 
@@ -322,6 +477,102 @@ private struct TranslationPresentationModifier: ViewModifier {
         #endif
     }
 }
+
+private struct OnPhotoTranslationModifier: ViewModifier {
+    @Binding var blocks: [OCRTextBlock]
+    @Binding var isTranslating: Bool
+    @Binding var statusNote: String?
+    let trigger: Int
+    let targetLangID: String
+    let onFallbackNeeded: () -> Void
+
+    func body(content: Content) -> some View {
+        #if canImport(Translation)
+        if #available(iOS 18.0, *) {
+            content.modifier(OnPhotoTranslationIOS18Host(
+                blocks: $blocks,
+                isTranslating: $isTranslating,
+                statusNote: $statusNote,
+                trigger: trigger,
+                targetLangID: targetLangID,
+                onFallbackNeeded: onFallbackNeeded
+            ))
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+#if canImport(Translation)
+@available(iOS 18.0, *)
+private struct OnPhotoTranslationIOS18Host: ViewModifier {
+    @Binding var blocks: [OCRTextBlock]
+    @Binding var isTranslating: Bool
+    @Binding var statusNote: String?
+    let trigger: Int
+    let targetLangID: String
+    let onFallbackNeeded: () -> Void
+
+    @State private var configuration: TranslationSession.Configuration?
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                if trigger > 0 && configuration == nil && !blocks.isEmpty {
+                    configuration = TranslationSession.Configuration(
+                        source: nil,
+                        target: Locale.Language(identifier: targetLangID)
+                    )
+                }
+            }
+            .onChange(of: trigger) { _, newVal in
+                guard newVal > 0, !blocks.isEmpty else { return }
+                if configuration == nil {
+                    configuration = TranslationSession.Configuration(
+                        source: nil,
+                        target: Locale.Language(identifier: targetLangID)
+                    )
+                } else {
+                    configuration?.invalidate()
+                }
+            }
+            .translationTask(configuration) { session in
+                let snapshot = await MainActor.run { blocks }
+                guard !snapshot.isEmpty else { return }
+                await MainActor.run {
+                    isTranslating = true
+                    statusNote = L10n.t("Перевод текста прямо на фото…", "Translating directly on photo…")
+                }
+                do {
+                    let requests = snapshot.enumerated().map { idx, blk in
+                        TranslationSession.Request(sourceText: blk.text, clientIdentifier: String(idx))
+                    }
+                    let responses = try await session.translations(from: requests)
+                    await MainActor.run {
+                        var updated = blocks
+                        for resp in responses {
+                            if let idStr = resp.clientIdentifier, let idx = Int(idStr), idx >= 0, idx < updated.count {
+                                updated[idx].translatedText = resp.targetText
+                            }
+                        }
+                        blocks = updated
+                        isTranslating = false
+                        statusNote = nil
+                    }
+                } catch {
+                    await MainActor.run {
+                        isTranslating = false
+                        statusNote = L10n.t("Системный перевод недоступен — нажмите «Перевести»", "Inline translation unavailable — tap Translate")
+                        if trigger > 1 { onFallbackNeeded() }
+                    }
+                }
+            }
+    }
+}
+#endif
 
 // MARK: - Floating Advanced Video HUD (±10s, 0.5x-3x Speed, PiP, Max Brightness, Screen Lock)
 
@@ -377,13 +628,16 @@ struct VideoHUDOverlay: View {
                 }
                 Button {
                     store.cancelVideoHUDAutoHide()
-                    store.rescanVideosCommand?()
-                    store.showVideoDownloader = true
+                    if let pick = store.pickActiveVideoCommand {
+                        pick()
+                    } else {
+                        store.showVideoDownloader = true
+                    }
                     Haptics.medium()
                 } label: {
                     Image(systemName: "arrow.down.to.line")
                         .font(.system(size: 15.5, weight: .semibold))
-                        .foregroundStyle(store.detectedVideos.isEmpty ? iconTint.opacity(0.75) : Color(hex: "0A84FF"))
+                        .foregroundStyle(Color(hex: "0A84FF"))
                 }
                 Button {
                     if store.videoBrightnessBoost {
@@ -433,7 +687,7 @@ struct VideoHUDOverlay: View {
     }
 }
 
-// MARK: - Video Quality & Destination Picker Sheet (In-Player Download Button)
+// MARK: - Single Selected Video Quality & Destination Picker Sheet
 
 struct VideoDownloaderSheet: View {
     @ObservedObject var store: BrowserStore
@@ -444,6 +698,7 @@ struct VideoDownloaderSheet: View {
 
     @State private var destination: VideoSaveDestination = .photos
     @State private var manualURL = ""
+    @State private var showManual = false
     @State private var hlsVariantsByID: [String: [HLSQualityVariant]] = [:]
     @State private var drmVideoIDs: Set<String> = []
     @State private var loadingVariantIDs: Set<String> = []
@@ -461,13 +716,18 @@ struct VideoDownloaderSheet: View {
                     .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
                 }
 
-                if store.detectedVideos.isEmpty {
+                if let selected = store.selectedVideoForDownload {
+                    Section(L10n.t("ВЫБРАННОЕ ВИДЕО", "SELECTED VIDEO")) {
+                        videoRow(selected, sourceVariants: store.selectedVideoVariants)
+                            .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
+                    }
+                } else {
                     Section {
                         VStack(spacing: 8) {
-                            Image(systemName: "film.stack")
+                            Image(systemName: "play.rectangle")
                                 .font(.system(size: 32, weight: .light))
                                 .foregroundStyle(.secondary)
-                            Text(L10n.t("Запустите видео на странице — здесь появится меню качества", "Play a video on the page to pick quality here"))
+                            Text(L10n.t("Нажмите кнопку загрузки прямо на нужном видео или запустите его", "Tap the download button directly on the video you want, or start playing it"))
                                 .font(ThemePalette.uiFont(13))
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
@@ -476,32 +736,30 @@ struct VideoDownloaderSheet: View {
                         .padding(.vertical, 18)
                         .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
                     }
-                } else {
-                    Section(L10n.t("КАЧЕСТВО И ПОТОКИ (\(store.detectedVideos.count))", "QUALITY & STREAMS (\(store.detectedVideos.count))")) {
-                        ForEach(store.detectedVideos) { item in
-                            videoRow(item)
-                                .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
-                        }
-                    }
                 }
 
-                Section(L10n.t("ПО ПРЯМОЙ ССЫЛКЕ", "DIRECT LINK")) {
-                    HStack(spacing: 8) {
-                        TextField("https://.../video.mp4 / .m3u8", text: $manualURL)
-                            .keyboardType(.URL)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                        Button(L10n.t("Скачать", "Save")) {
-                            let trimmed = manualURL.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard let url = URL(string: trimmed) else { return }
-                            let fmt: VideoStreamFormat = trimmed.lowercased().contains(".m3u8") ? .hls : (trimmed.lowercased().contains(".webm") ? .webm : .mp4)
-                            let item = DetectedVideoItem(id: trimmed, urlString: trimmed, title: store.activeTab?.title ?? "video", format: fmt, qualityHint: "Оригинал", pageHost: url.host ?? "")
-                            startDownload(item, variantURL: nil)
-                            manualURL = ""
+                Section {
+                    DisclosureGroup(L10n.t("По прямой ссылке", "Direct Link"), isExpanded: $showManual) {
+                        HStack(spacing: 8) {
+                            TextField("https://.../video.mp4 / .m3u8", text: $manualURL)
+                                .keyboardType(.URL)
+                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.never)
+                            Button(L10n.t("Скачать", "Save")) {
+                                let trimmed = manualURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard let url = URL(string: trimmed) else { return }
+                                let fmt: VideoStreamFormat = trimmed.lowercased().contains(".m3u8") ? .hls : (trimmed.lowercased().contains(".webm") ? .webm : .mp4)
+                                let item = DetectedVideoItem(id: trimmed, urlString: trimmed, title: store.activeTab?.title ?? "video", format: fmt, qualityHint: L10n.t("Оригинал", "Original"), pageHost: url.host ?? "")
+                                store.selectedVideoForDownload = item
+                                store.selectedVideoVariants = [item]
+                                startDownload(item, variantURL: nil)
+                                manualURL = ""
+                            }
+                            .fontWeight(.semibold)
+                            .foregroundStyle(Color(hex: "0A84FF"))
+                            .disabled(manualURL.trimmingCharacters(in: .whitespaces).isEmpty)
                         }
-                        .fontWeight(.semibold)
-                        .foregroundStyle(Color(hex: "0A84FF"))
-                        .disabled(manualURL.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .padding(.top, 4)
                     }
                     .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
                 }
@@ -521,19 +779,23 @@ struct VideoDownloaderSheet: View {
         }
         .preferredColorScheme(ThemePalette.colorScheme)
         .onAppear {
-            store.rescanVideosCommand?()
-            for item in store.detectedVideos where item.format == .hls {
-                loadHLSQualities(for: item)
+            if let selected = store.selectedVideoForDownload, selected.format == .hls {
+                loadHLSQualities(for: selected)
+            }
+        }
+        .onChange(of: store.selectedVideoForDownload?.id) { _, _ in
+            if let selected = store.selectedVideoForDownload, selected.format == .hls {
+                loadHLSQualities(for: selected)
             }
         }
     }
 
-    private func videoRow(_ item: DetectedVideoItem) -> some View {
+    private func videoRow(_ item: DetectedVideoItem, sourceVariants: [DetectedVideoItem]) -> some View {
         let isActive = downloader.activeVideoIDs.contains(item.id)
         let pct = downloader.progressByID[item.id] ?? 0
         let status = downloader.statusByID[item.id]
         let isDRM = drmVideoIDs.contains(item.id)
-        let variants = hlsVariantsByID[item.id] ?? []
+        let hlsVariants = hlsVariantsByID[item.id] ?? []
         let loadingVar = loadingVariantIDs.contains(item.id)
 
         return VStack(alignment: .leading, spacing: 8) {
@@ -547,7 +809,7 @@ struct VideoDownloaderSheet: View {
                     Text(item.title)
                         .font(ThemePalette.uiFont(14, weight: .semibold))
                         .foregroundStyle(ThemePalette.primaryText(highContrast: true))
-                        .lineLimit(1)
+                        .lineLimit(2)
                     HStack(spacing: 5) {
                         Text(item.format.rawValue)
                             .font(.system(size: 10, weight: .bold))
@@ -571,14 +833,34 @@ struct VideoDownloaderSheet: View {
                         .foregroundStyle(ThemePalette.danger)
                 } else if item.format == .hls && loadingVar {
                     ProgressView()
-                } else if !variants.isEmpty {
+                } else if !hlsVariants.isEmpty {
                     Menu {
-                        ForEach(variants) { v in
+                        ForEach(hlsVariants) { v in
                             Button {
                                 startDownload(item, variantURL: v.url)
                             } label: {
                                 Label(
                                     v.bitrateText.isEmpty ? v.label : "\(v.label) (\(v.bitrateText))",
+                                    systemImage: "arrow.down.circle"
+                                )
+                            }
+                        }
+                    } label: {
+                        Text(L10n.t("Качество", "Quality"))
+                            .font(ThemePalette.uiFont(12.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(Color(hex: "0A84FF")))
+                    }
+                } else if sourceVariants.count > 1 {
+                    Menu {
+                        ForEach(Array(sourceVariants.enumerated()), id: \.element.id) { idx, sv in
+                            Button {
+                                startDownload(item, variantURL: sv.url)
+                            } label: {
+                                Label(
+                                    sv.qualityHint.isEmpty ? "\(sv.format.rawValue) #\(idx + 1)" : "\(sv.qualityHint) • \(sv.format.rawValue)",
                                     systemImage: "arrow.down.circle"
                                 )
                             }

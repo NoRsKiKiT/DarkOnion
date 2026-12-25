@@ -349,6 +349,8 @@ struct PageMenuSheet: View {
                         dismiss()
                         store.extractImagesForOCRCommand? { urls in
                             guard let first = urls.first else {
+                                store.ocrImage = nil
+                                store.ocrBlocks = []
                                 store.ocrExtractedText = L10n.t("Фото на странице не найдены.", "No images found on page.")
                                 store.showOCRTranslator = true
                                 return
@@ -356,8 +358,11 @@ struct PageMenuSheet: View {
                             Task {
                                 if let data = await ImageOCRService.downloadImageData(from: first, usingTor: tor.phase.isConnected),
                                    let img = UIImage(data: data) {
-                                    let txt = await ImageOCRService.recognizeText(from: img)
+                                    let blocks = await ImageOCRService.recognizeBlocks(from: img)
+                                    let txt = blocks.map(\.text).joined(separator: "\n")
                                     await MainActor.run {
+                                        store.ocrImage = img
+                                        store.ocrBlocks = blocks
                                         store.ocrExtractedText = txt.isEmpty ? L10n.t("Текст на изображении не найден.", "No text found on image.") : txt
                                         store.showOCRTranslator = true
                                     }

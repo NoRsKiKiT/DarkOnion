@@ -31,6 +31,8 @@ final class BrowserStore: ObservableObject {
     @Published var videoBrightnessBoost: Bool = false
     @Published var videoSpeed: Double = 1.0
     @Published var detectedVideos: [DetectedVideoItem] = []
+    @Published var selectedVideoForDownload: DetectedVideoItem?
+    @Published var selectedVideoVariants: [DetectedVideoItem] = []
 
     // Modals & sheets
     @Published var showTorSheet: Bool = false
@@ -49,6 +51,8 @@ final class BrowserStore: ObservableObject {
     @Published var readerBlocks: [String] = []
     @Published var showOCRTranslator: Bool = false
     @Published var ocrExtractedText: String = ""
+    @Published var ocrImage: UIImage?
+    @Published var ocrBlocks: [OCRTextBlock] = []
     @Published var showOfflineArchive: Bool = false
     @Published var showVideoDownloader: Bool = false
     @Published var showQRScanner: Bool = false
@@ -86,6 +90,7 @@ final class BrowserStore: ObservableObject {
     var toggleDarkCSSCommand: ((Bool) -> Void)?
     var clearFindCommand: (() -> Void)?
     var rescanVideosCommand: (() -> Void)?
+    var pickActiveVideoCommand: (() -> Void)?
     var fillLoginCommand: ((String, String) -> Void)?
 
     // Isolated persistent datastore ID for Vault (`porno`) so comics keep login/chapter while isolated from regular tabs
@@ -212,6 +217,8 @@ final class BrowserStore: ObservableObject {
             tabs[idx].lastAccessedAt = Date()
         }
         detectedVideos.removeAll()
+        selectedVideoForDownload = nil
+        selectedVideoVariants = []
         isBarCollapsed = false
         showTabsOverview = false
         syncActiveAddress()
@@ -219,7 +226,36 @@ final class BrowserStore: ObservableObject {
         Haptics.selection()
     }
 
-    func registerDetectedVideo(urlString: String, title: String, host: String, hint: String) {
+    func applySelectedVideo(dict: [String: Any]?) {
+        guard let dict, let primaryURL = dict["url"] as? String, !primaryURL.isEmpty else {
+            selectedVideoForDownload = nil
+            selectedVideoVariants = []
+            return
+        }
+        let host = ((dict["host"] as? String) ?? "").replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
+        let titleRaw = ((dict["title"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = titleRaw.isEmpty ? "Video" : titleRaw
+        let hint = (dict["hint"] as? String) ?? ""
+
+        let primaryItem = Self.makeDetectedVideoItem(urlString: primaryURL, title: title, host: host, hint: hint)
+        var parsedVariants: [DetectedVideoItem] = []
+        if let rawVars = dict["variants"] as? [[String: Any]] {
+            var seen = Set<String>()
+            for v in rawVars {
+                guard let u = v["url"] as? String, !u.isEmpty, !seen.contains(u) else { continue }
+                seen.insert(u)
+                let vh = (v["hint"] as? String) ?? ""
+                parsedVariants.append(Self.makeDetectedVideoItem(urlString: u, title: title, host: host, hint: vh))
+            }
+        }
+        if parsedVariants.isEmpty {
+            parsedVariants = [primaryItem]
+        }
+        selectedVideoForDownload = primaryItem
+        selectedVideoVariants = parsedVariants
+    }
+
+    private static func makeDetectedVideoItem(urlString: String, title: String, host: String, hint: String) -> DetectedVideoItem {
         let lower = urlString.lowercased()
         let fmt: VideoStreamFormat
         if lower.contains(".m3u8") { fmt = .hls }
@@ -227,16 +263,21 @@ final class BrowserStore: ObservableObject {
         else if lower.contains(".mov") { fmt = .mov }
         else if lower.contains(".m4v") { fmt = .m4v }
         else { fmt = .mp4 }
+        return DetectedVideoItem(
+            id: urlString,
+            urlString: urlString,
+            title: title,
+            format: fmt,
+            qualityHint: hint,
+            pageHost: host
+        )
+    }
+
+    func registerDetectedVideo(urlString: String, title: String, host: String, hint: String) {
+        let cleanHost = host.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
         guard !detectedVideos.contains(where: { $0.id == urlString }) else { return }
         detectedVideos.insert(
-            DetectedVideoItem(
-                id: urlString,
-                urlString: urlString,
-                title: title.isEmpty ? "Video" : title,
-                format: fmt,
-                qualityHint: hint,
-                pageHost: host.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
-            ),
+            Self.makeDetectedVideoItem(urlString: urlString, title: title.isEmpty ? "Video" : title, host: cleanHost, hint: hint),
             at: 0
         )
         if detectedVideos.count > 24 {

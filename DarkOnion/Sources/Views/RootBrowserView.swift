@@ -16,8 +16,6 @@ struct RootBrowserView: View {
             let metrics = DeviceMetrics(width: geo.size.width, height: geo.size.height)
 
             ZStack {
-                WallpaperBackdrop(settings: settings)
-
                 if let tab = store.activeTab, let url = tab.url {
                     if tor.shouldBlockClearnetRequests || (tab.isOnion && !tor.phase.isConnected && settings.torMode != .customSocks5) {
                         torWaitingInterstitial(url: url)
@@ -130,6 +128,8 @@ struct RootBrowserView: View {
                     .zIndex(100)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background { WallpaperBackdrop(settings: settings) }
         }
         .preferredColorScheme(ThemePalette.colorScheme)
         .sheet(isPresented: $store.showTorSheet) { TorControlSheet(tor: tor, bridgeStore: bridgeStore, settings: settings, browser: store) }

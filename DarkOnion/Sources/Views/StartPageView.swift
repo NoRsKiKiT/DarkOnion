@@ -157,9 +157,10 @@ struct StartPageView: View {
                                 VStack(spacing: 8) {
                                     FavoriteBrandIcon(item: fav, size: metrics.favoriteIconSize)
                                     Text(fav.title)
-                                        .font(ThemePalette.uiFont(metrics.isCompact ? 11.5 : 12.2, weight: .medium))
+                                        .font(ThemePalette.uiFont(metrics.isCompact ? 11.2 : 12.0, weight: .medium))
                                         .foregroundStyle(ThemePalette.primaryText(highContrast: settings.highContrastText).opacity(0.92))
                                         .lineLimit(1)
+                                        .minimumScaleFactor(0.78)
                                 }
                                 .frame(maxWidth: .infinity)
                             }

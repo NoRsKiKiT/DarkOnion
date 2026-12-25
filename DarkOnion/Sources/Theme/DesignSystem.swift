@@ -608,37 +608,44 @@ struct WallpaperBackdrop: View {
 
     var body: some View {
         let isLight = settings.themeMode == .light
-        ZStack {
-            ThemePalette.background(mode: settings.themeMode).ignoresSafeArea()
-            if settings.wallpaper == .customPhoto,
-               !settings.customWallpaperPath.isEmpty,
-               let uiImg = wpCache.image(forPath: settings.customWallpaperPath) {
-                Image(uiImage: uiImg)
-                    .resizable()
-                    .scaledToFill()
-                    .scaleEffect(settings.gyroParallaxEnabled ? 1.07 : 1.0)
-                    .offset(settings.gyroParallaxEnabled ? parallax.offset : .zero)
-                    .opacity(settings.wallpaperOpacity)
-                    .ignoresSafeArea()
-                Color(isLight ? .white : .black).opacity(isLight ? 0.25 : 0.42).ignoresSafeArea()
-            } else if settings.wallpaper != .pureBlack {
-                Image(settings.wallpaper.rawValue)
-                    .resizable()
-                    .scaledToFill()
-                    .scaleEffect(settings.gyroParallaxEnabled ? 1.06 : 1.0)
-                    .offset(settings.gyroParallaxEnabled ? parallax.offset : .zero)
-                    .opacity(settings.wallpaperOpacity)
-                    .ignoresSafeArea()
-                LinearGradient(
-                    colors: isLight
-                        ? [Color.white.opacity(0.25), Color.clear, Color.white.opacity(0.32)]
-                        : [Color.black.opacity(0.34), Color.black.opacity(0.16), Color.black.opacity(0.45)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .ignoresSafeArea()
+        GeometryReader { proxy in
+            ZStack {
+                ThemePalette.background(mode: settings.themeMode)
+                if settings.wallpaper == .customPhoto,
+                   !settings.customWallpaperPath.isEmpty,
+                   let uiImg = wpCache.image(forPath: settings.customWallpaperPath) {
+                    Image(uiImage: uiImg)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .scaleEffect(settings.gyroParallaxEnabled ? 1.07 : 1.0)
+                        .offset(settings.gyroParallaxEnabled ? parallax.offset : .zero)
+                        .opacity(settings.wallpaperOpacity)
+                        .clipped()
+                    Color(isLight ? .white : .black).opacity(isLight ? 0.25 : 0.42)
+                } else if settings.wallpaper != .pureBlack {
+                    Image(settings.wallpaper.rawValue)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .scaleEffect(settings.gyroParallaxEnabled ? 1.06 : 1.0)
+                        .offset(settings.gyroParallaxEnabled ? parallax.offset : .zero)
+                        .opacity(settings.wallpaperOpacity)
+                        .clipped()
+                    LinearGradient(
+                        colors: isLight
+                            ? [Color.white.opacity(0.25), Color.clear, Color.white.opacity(0.32)]
+                            : [Color.black.opacity(0.34), Color.black.opacity(0.16), Color.black.opacity(0.45)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
             }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .clipped()
         }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
         .animation(.easeOut(duration: 0.16), value: parallax.offset)
         .onAppear { parallax.setEnabled(settings.gyroParallaxEnabled) }
         .onChange(of: settings.gyroParallaxEnabled) { _, on in parallax.setEnabled(on) }

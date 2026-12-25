@@ -314,6 +314,17 @@ struct WebViewContainer: UIViewRepresentable {
             store.rescanVideosCommand = { [weak webView] in
                 webView?.evaluateJavaScript("window.__darkOnionScanVideos && window.__darkOnionScanVideos();", completionHandler: nil)
             }
+            store.pickActiveVideoCommand = { [weak webView, weak store] in
+                guard let webView else {
+                    store?.showVideoDownloader = true
+                    return
+                }
+                webView.evaluateJavaScript("window.__darkOnionPickActiveVideo && window.__darkOnionPickActiveVideo();") { _, err in
+                    if err != nil {
+                        Task { @MainActor in store?.showVideoDownloader = true }
+                    }
+                }
+            }
             store.extractReaderCommand = { [weak webView] callback in
                 webView?.evaluateJavaScript(ContentBlockerService.readerModeExtractScript) { raw, _ in
                     guard let jsonStr = raw as? String, let data = jsonStr.data(using: .utf8),
@@ -468,10 +479,17 @@ struct WebViewContainer: UIViewRepresentable {
                 Task {
                     if let data = await ImageOCRService.downloadImageData(from: imageURL, usingTor: useTor, referer: referer, cookieHeader: cookie, userAgent: ua),
                        let image = UIImage(data: data) {
-                        let text = await ImageOCRService.recognizeText(from: image)
+                        let blocks = await ImageOCRService.recognizeBlocks(from: image)
+                        let text = blocks.map(\.text).joined(separator: "\n")
                         await MainActor.run {
+                            self.parent.store.ocrImage = image
+                            self.parent.store.ocrBlocks = blocks
                             self.parent.store.ocrExtractedText = text.isEmpty ? L10n.t("Текст на изображении не найден.", "No text found on image.") : text
                             self.parent.store.showOCRTranslator = true
+                        }
+                    } else {
+                        await MainActor.run {
+                            self.parent.store.showToast(L10n.t("Не удалось загрузить фото", "Failed to load image"), symbol: "exclamationmark.triangle", style: .warning)
                         }
                     }
                 }
@@ -506,6 +524,7 @@ struct WebViewContainer: UIViewRepresentable {
                 }
                 if (dict["openVideoDownloader"] as? Bool) == true {
                     self.parent.store.cancelVideoHUDAutoHide()
+                    self.parent.store.applySelectedVideo(dict: dict["selectedVideo"] as? [String: Any])
                     self.parent.store.showVideoDownloader = true
                 }
                 if let imgStr = dict["touchedImage"] as? String, let imgURL = URL(string: imgStr) {

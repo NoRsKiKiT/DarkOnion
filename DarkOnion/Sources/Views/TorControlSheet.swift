@@ -323,22 +323,24 @@ struct TorControlSheet: View {
     }
 
     private func controlTileContent(title: String, subtitle: String, symbol: String, tint: Color, isActive: Bool) -> some View {
-        HStack(spacing: 11) {
-            TelegramSquircleIcon(symbol: symbol, colors: [tint], size: 32)
+        HStack(spacing: 9) {
+            TelegramSquircleIcon(symbol: symbol, colors: [tint], size: 30)
             VStack(alignment: .leading, spacing: 1.5) {
                 Text(title)
-                    .font(ThemePalette.uiFont(13.5, weight: .semibold))
+                    .font(ThemePalette.uiFont(12.8, weight: .semibold))
                     .foregroundStyle(textPrimary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.76)
                 Text(subtitle)
-                    .font(ThemePalette.uiFont(11.5))
+                    .font(ThemePalette.uiFont(11.2))
                     .foregroundStyle(isActive ? tint : textSecondary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.82)
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 11)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(cardBg)

@@ -190,15 +190,34 @@ enum ImageSaveService {
 
 // MARK: - On-Device Photo Text OCR (Vision) for Comic & Page Image Translation
 
+struct OCRTextBlock: Identifiable, Equatable {
+    let id: UUID = UUID()
+    let text: String
+    /// Normalized Vision coordinates (origin at bottom-left, 0...1)
+    let boundingBox: CGRect
+    var translatedText: String? = nil
+
+    var displayText: String {
+        if let t = translatedText, !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return t
+        }
+        return text
+    }
+}
+
 enum ImageOCRService {
-    static func recognizeText(from image: UIImage) async -> String {
-        guard let cgImage = downscaledForOCR(image) ?? image.cgImage else { return "" }
+    static func recognizeBlocks(from image: UIImage) async -> [OCRTextBlock] {
+        guard let cgImage = normalizedCGImage(image, maxDimension: 1800) else { return [] }
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let request = VNRecognizeTextRequest { req, _ in
                     let observations = (req.results as? [VNRecognizedTextObservation]) ?? []
-                    let lines = observations.compactMap { $0.topCandidates(1).first?.string }
-                    continuation.resume(returning: lines.joined(separator: "\n"))
+                    let blocks = observations.compactMap { obs -> OCRTextBlock? in
+                        guard let text = obs.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines),
+                              !text.isEmpty else { return nil }
+                        return OCRTextBlock(text: text, boundingBox: obs.boundingBox)
+                    }
+                    continuation.resume(returning: blocks)
                 }
                 request.recognitionLevel = .accurate
                 request.usesLanguageCorrection = true
@@ -207,31 +226,34 @@ enum ImageOCRService {
                 do {
                     try handler.perform([request])
                 } catch {
-                    continuation.resume(returning: "")
+                    continuation.resume(returning: [])
                 }
             }
         }
     }
 
-    private static func downscaledForOCR(_ image: UIImage, maxDimension: CGFloat = 1800) -> CGImage? {
+    static func recognizeText(from image: UIImage) async -> String {
+        let blocks = await recognizeBlocks(from: image)
+        return blocks.map(\.text).joined(separator: "\n")
+    }
+
+    private static func normalizedCGImage(_ image: UIImage, maxDimension: CGFloat = 1800) -> CGImage? {
         let size = image.size
+        guard size.width > 0, size.height > 0 else { return image.cgImage }
         let longest = max(size.width, size.height)
-        guard longest > maxDimension, let cg = image.cgImage else { return nil }
-        let ratio = maxDimension / longest
-        let newW = max(1, Int(size.width * ratio))
-        let newH = max(1, Int(size.height * ratio))
-        guard let ctx = CGContext(
-            data: nil,
-            width: newW,
-            height: newH,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return nil }
-        ctx.interpolationQuality = .high
-        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: newW, height: newH))
-        return ctx.makeImage()
+        let ratio = longest > maxDimension ? (maxDimension / longest) : 1.0
+        // If already upright and within bounds, reuse cgImage directly to save memory.
+        if ratio == 1.0 && image.imageOrientation == .up, let cg = image.cgImage {
+            return cg
+        }
+        let targetSize = CGSize(width: max(1, (size.width * ratio).rounded()), height: max(1, (size.height * ratio).rounded()))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+        let rendered = renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: targetSize))
+        }
+        return rendered.cgImage ?? image.cgImage
     }
 
     static func downloadImageData(from url: URL, usingTor: Bool, referer: String? = nil, cookieHeader: String? = nil, userAgent: String? = nil) async -> Data? {
