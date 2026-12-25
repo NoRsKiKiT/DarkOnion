@@ -10,8 +10,13 @@ enum SearchEngine: String, CaseIterable, Codable, Identifiable {
     case haystak = "haystak"
     case brave = "brave"
     case wikipedia = "wikipedia"
+    case google = "google"
 
     var id: String { rawValue }
+
+    static let startPageDefaults: [SearchEngine] = [
+        .duckDuckGoOnion, .torch, .ahmia, .haystak, .brave, .wikipedia
+    ]
 
     var title: String {
         switch self {
@@ -21,6 +26,7 @@ enum SearchEngine: String, CaseIterable, Codable, Identifiable {
         case .haystak: return "Haystak"
         case .brave: return "Brave"
         case .wikipedia: return "Wikipedia"
+        case .google: return "Google"
         }
     }
 
@@ -38,25 +44,37 @@ enum SearchEngine: String, CaseIterable, Codable, Identifiable {
             return URL(string: "https://search.brave.com/")!
         case .wikipedia:
             return URL(string: "https://ru.wikipedia.org/")!
+        case .google:
+            return URL(string: "https://www.google.com/")!
         }
     }
 
     func searchURL(for query: String) -> URL {
-        let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
+        guard var components = URLComponents(url: homeURL, resolvingAgainstBaseURL: false) else {
+            return homeURL
+        }
         switch self {
         case .duckDuckGoOnion:
-            return URL(string: "https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/?q=\(encoded)")!
+            components.queryItems = [URLQueryItem(name: "q", value: query)]
         case .torch:
-            return URL(string: "http://xmh57jrknzkhv6y3ls3ubitzfqnkrwxhopf5aygthi7d6rplyvk3noyd.onion/cgi-bin/omega/omega?P=\(encoded)")!
+            components.path = "/cgi-bin/omega/omega"
+            components.queryItems = [URLQueryItem(name: "P", value: query)]
         case .ahmia:
-            return URL(string: "http://juhanurmihxlp77nkq76byazcldy2hlmovfu2epvl5ankdibsot4csyd.onion/search/?q=\(encoded)")!
+            components.path = "/search/"
+            components.queryItems = [URLQueryItem(name: "q", value: query)]
         case .haystak:
-            return URL(string: "http://haystak5njsmn2hqkewecpaxetahtwhsbsa64jom2k22z5afxhnpxfid.onion/?q=\(encoded)")!
+            components.queryItems = [URLQueryItem(name: "q", value: query)]
         case .brave:
-            return URL(string: "https://search.brave.com/search?q=\(encoded)")!
+            components.path = "/search"
+            components.queryItems = [URLQueryItem(name: "q", value: query)]
         case .wikipedia:
-            return URL(string: "https://ru.wikipedia.org/w/index.php?search=\(encoded)")!
+            components.path = "/w/index.php"
+            components.queryItems = [URLQueryItem(name: "search", value: query)]
+        case .google:
+            components.path = "/search"
+            components.queryItems = [URLQueryItem(name: "q", value: query)]
         }
+        return components.url ?? homeURL
     }
 
     var isOnion: Bool { homeURL.host?.hasSuffix(".onion") == true }
@@ -706,4 +724,36 @@ struct ToastMessage: Identifiable, Equatable {
     let text: String
     let systemImage: String
     var style: ToastStyle = .info
+}
+
+// MARK: - Universal Video Sniffer & Downloader Model
+
+enum VideoStreamFormat: String, Codable {
+    case mp4 = "MP4"
+    case hls = "HLS"
+    case webm = "WebM"
+    case mov = "MOV"
+    case m4v = "M4V"
+
+    var fileExtension: String {
+        switch self {
+        case .mp4: return "mp4"
+        case .hls: return "ts"
+        case .webm: return "webm"
+        case .mov: return "mov"
+        case .m4v: return "m4v"
+        }
+    }
+}
+
+struct DetectedVideoItem: Identifiable, Hashable {
+    let id: String
+    let urlString: String
+    var title: String
+    var format: VideoStreamFormat
+    var qualityHint: String
+    var pageHost: String
+    var isDRM: Bool = false
+
+    var url: URL? { URL(string: urlString) }
 }

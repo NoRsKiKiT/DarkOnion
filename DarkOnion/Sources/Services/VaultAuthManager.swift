@@ -79,7 +79,7 @@ final class VaultAuthManager: ObservableObject {
             return false
         }
 
-        let prompt = reason ?? "Откройте приватную папку «\(settings.effectiveVaultName)»"
+        let prompt = reason ?? L10n.t("Откройте приватную папку", "Unlock Private Folder")
         do {
             let success = try await context.evaluatePolicy(policy, localizedReason: prompt)
             if success {

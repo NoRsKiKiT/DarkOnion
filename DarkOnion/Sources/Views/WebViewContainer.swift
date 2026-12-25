@@ -51,12 +51,22 @@ struct WebViewContainer: UIViewRepresentable {
             context.coordinator.applyDarkCSS(on: webView, enabled: darkOn)
         }
         webView.scrollView.refreshControl?.isEnabled = settings.pullToRefreshEnabled
-        context.coordinator.attachHandlers(to: webView)
+        if store.boundWebViewID != ObjectIdentifier(webView) {
+            context.coordinator.attachHandlers(to: webView)
+        }
     }
 
     static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
+        coordinator.invalidateObservers()
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "darkOnionStats")
+        webView.scrollView.delegate = nil
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
         webView.stopLoading()
+        if coordinator.parent.store.boundWebViewID == ObjectIdentifier(webView) {
+            coordinator.parent.store.boundWebViewID = nil
+            coordinator.parent.store.passwordFieldFocused = false
+        }
     }
 
     private func buildWebView(coordinator: Coordinator) -> WKWebView {
@@ -98,6 +108,7 @@ struct WebViewContainer: UIViewRepresentable {
         let ucc = WKUserContentController()
         ucc.add(WeakScriptMessageHandler(coordinator), name: "darkOnionStats")
         ucc.addUserScript(WKUserScript(source: ContentBlockerService.trackerCounterScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        ucc.addUserScript(WKUserScript(source: ContentBlockerService.imageContextScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         if settings.antiRedirectEnabled && pref.antiRedirectEnabled {
             ucc.addUserScript(WKUserScript(source: ContentBlockerService.antiRedirectScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         }
@@ -106,6 +117,9 @@ struct WebViewContainer: UIViewRepresentable {
         }
         if settings.videoHUDEnabled {
             ucc.addUserScript(WKUserScript(source: ContentBlockerService.videoEnhancerScriptSource, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
+        }
+        if settings.offerSavePasswords && tab.scope != .incognito {
+            ucc.addUserScript(WKUserScript(source: ContentBlockerService.passwordFormScriptSource, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         }
         if darkOn {
             ucc.addUserScript(WKUserScript(source: ContentBlockerService.forceDarkOLEDUserScriptSource(dimmer: settings.comicBrightnessDimmer), injectionTime: .atDocumentEnd, forMainFrameOnly: true))
@@ -124,6 +138,11 @@ struct WebViewContainer: UIViewRepresentable {
         config.userContentController = ucc
 
         let webView = WKWebView(frame: .zero, configuration: config)
+        #if DEBUG
+        if #available(iOS 16.4, *) { webView.isInspectable = true }
+        #else
+        if #available(iOS 16.4, *) { webView.isInspectable = false }
+        #endif
         webView.navigationDelegate = coordinator
         webView.uiDelegate = coordinator
         webView.allowsBackForwardNavigationGestures = true
@@ -138,6 +157,11 @@ struct WebViewContainer: UIViewRepresentable {
         webView.scrollView.contentInset.bottom = 90
         webView.scrollView.verticalScrollIndicatorInsets.bottom = 90
         webView.customUserAgent = Self.userAgent(desktop: desktop, randomize: settings.randomizeUserAgent)
+
+        let imgPress = UILongPressGestureRecognizer(target: coordinator, action: #selector(Coordinator.handleImageLongPress(_:)))
+        imgPress.minimumPressDuration = 0.46
+        imgPress.delegate = coordinator
+        webView.addGestureRecognizer(imgPress)
 
         let refresh = UIRefreshControl()
         refresh.tintColor = ThemePalette.isLight ? .darkGray : UIColor.white.withAlphaComponent(0.8)
@@ -155,7 +179,7 @@ struct WebViewContainer: UIViewRepresentable {
         return "Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Mobile/15E148 Safari/604.1"
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate, UIScrollViewDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         var parent: WebViewContainer
         var currentTabID: UUID?
         var lastDarkCSSState = false
@@ -167,19 +191,63 @@ struct WebViewContainer: UIViewRepresentable {
         private var loadingObs: NSKeyValueObservation?
         private var lastScrollOffsetY: CGFloat = 0
         private var activeDownloads: [ObjectIdentifier: UUID] = [:]
+        private var lastTouchedImageURL: URL?
+        private var lastTouchedImageAt: Date = .distantPast
+        private var lastContextMenuAt: Date = .distantPast
+        private var lastEmittedProgress: Double = -1
 
         init(_ parent: WebViewContainer) { self.parent = parent }
 
+        func invalidateObservers() {
+            progressObs?.invalidate(); progressObs = nil
+            loadingObs?.invalidate(); loadingObs = nil
+            backObs?.invalidate(); backObs = nil
+            forwardObs?.invalidate(); forwardObs = nil
+            titleObs?.invalidate(); titleObs = nil
+        }
+
         func observe(_ webView: WKWebView) {
-            progressObs = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] wv, _ in Task { @MainActor in self?.parent.store.loadProgress = wv.estimatedProgress } }
-            loadingObs = webView.observe(\.isLoading, options: [.new]) { [weak self] wv, _ in Task { @MainActor in self?.parent.store.isLoading = wv.isLoading } }
-            backObs = webView.observe(\.canGoBack, options: [.new]) { [weak self] wv, _ in Task { @MainActor in self?.parent.store.canGoBack = wv.canGoBack } }
-            forwardObs = webView.observe(\.canGoForward, options: [.new]) { [weak self] wv, _ in Task { @MainActor in self?.parent.store.canGoForward = wv.canGoForward } }
-            titleObs = webView.observe(\.title, options: [.new]) { [weak self] wv, _ in Task { @MainActor in self?.parent.store.updateActiveTabMeta(url: wv.url, title: wv.title) } }
+            progressObs = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] wv, _ in
+                let p = wv.estimatedProgress
+                guard let self else { return }
+                if abs(p - self.lastEmittedProgress) >= 0.02 || p == 0 || p >= 1.0 {
+                    self.lastEmittedProgress = p
+                    DispatchQueue.main.async { [weak self] in
+                        self?.parent.store.loadProgress = p
+                    }
+                }
+            }
+            loadingObs = webView.observe(\.isLoading, options: [.new]) { [weak self] wv, _ in
+                let loading = wv.isLoading
+                DispatchQueue.main.async { [weak self] in
+                    self?.parent.store.isLoading = loading
+                }
+            }
+            backObs = webView.observe(\.canGoBack, options: [.new]) { [weak self] wv, _ in
+                let can = wv.canGoBack
+                DispatchQueue.main.async { [weak self] in
+                    self?.parent.store.canGoBack = can
+                }
+            }
+            forwardObs = webView.observe(\.canGoForward, options: [.new]) { [weak self] wv, _ in
+                let can = wv.canGoForward
+                DispatchQueue.main.async { [weak self] in
+                    self?.parent.store.canGoForward = can
+                }
+            }
+            titleObs = webView.observe(\.title, options: [.new]) { [weak self] wv, _ in
+                let u = wv.url
+                let t = wv.title
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, let tabID = self.currentTabID else { return }
+                    self.parent.store.updateTabMeta(tabID: tabID, url: u, title: t)
+                }
+            }
         }
 
         func attachHandlers(to webView: WKWebView) {
             let store = parent.store
+            store.boundWebViewID = ObjectIdentifier(webView)
             store.reloadCommand = { [weak webView] in webView?.reload() }
             store.stopCommand = { [weak webView] in webView?.stopLoading() }
             store.goBackCommand = { [weak webView] in webView?.goBack() }
@@ -189,6 +257,13 @@ struct WebViewContainer: UIViewRepresentable {
             store.videoSeekCommand = { [weak webView] delta in webView?.evaluateJavaScript("window.__darkOnionSeek && window.__darkOnionSeek(\(delta));", completionHandler: nil) }
             store.videoSpeedCommand = { [weak webView] rate in webView?.evaluateJavaScript("window.__darkOnionSetSpeed && window.__darkOnionSetSpeed(\(rate));", completionHandler: nil) }
             store.videoPiPCommand = { [weak webView] in webView?.evaluateJavaScript("window.__darkOnionTogglePiP && window.__darkOnionTogglePiP();", completionHandler: nil) }
+            store.fillLoginCommand = { [weak webView] user, pass in
+                guard let webView,
+                      let data = try? JSONSerialization.data(withJSONObject: [user, pass], options: []),
+                      let json = String(data: data, encoding: .utf8) else { return }
+                let js = "var a=\(json); window.__darkOnionFillLogin && window.__darkOnionFillLogin(a[0], a[1]);"
+                webView.evaluateJavaScript(js, completionHandler: nil)
+            }
             store.saveOfflineArchiveCommand = { [weak webView, weak store] in
                 guard let webView, let store else { return }
                 let pageTitle = webView.title ?? "Страница"
@@ -212,6 +287,22 @@ struct WebViewContainer: UIViewRepresentable {
                     callback(strs.compactMap(URL.init(string:)))
                 }
             }
+            store.fetchCookiesForURLCommand = { [weak webView] targetURL, callback in
+                guard let webView else { callback(nil, nil, nil); return }
+                let referer = webView.url?.absoluteString
+                let ua = webView.customUserAgent
+                webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+                    let host = targetURL.host?.lowercased() ?? ""
+                    let matched = cookies.filter { c in
+                        let dom = c.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+                        return !dom.isEmpty && (host == dom || host.hasSuffix("." + dom))
+                    }
+                    let header = matched.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+                    Task { @MainActor in
+                        callback(header.isEmpty ? nil : header, referer, ua)
+                    }
+                }
+            }
             store.findCommand = { [weak webView, weak store] query, forward in
                 guard let webView, !query.isEmpty else { return }
                 let cfg = WKFindConfiguration(); cfg.caseSensitive = false; cfg.backwards = !forward; cfg.wraps = true
@@ -220,6 +311,9 @@ struct WebViewContainer: UIViewRepresentable {
                 }
             }
             store.clearFindCommand = { [weak store] in store?.findStatusText = "" }
+            store.rescanVideosCommand = { [weak webView] in
+                webView?.evaluateJavaScript("window.__darkOnionScanVideos && window.__darkOnionScanVideos();", completionHandler: nil)
+            }
             store.extractReaderCommand = { [weak webView] callback in
                 webView?.evaluateJavaScript(ContentBlockerService.readerModeExtractScript) { raw, _ in
                     guard let jsonStr = raw as? String, let data = jsonStr.data(using: .utf8),
@@ -245,6 +339,145 @@ struct WebViewContainer: UIViewRepresentable {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { sender.endRefreshing() }
         }
 
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            true
+        }
+
+        @objc func handleImageLongPress(_ gesture: UILongPressGestureRecognizer) {
+            guard gesture.state == .began, let webView = gesture.view as? WKWebView else { return }
+            let pt = gesture.location(in: webView)
+            let js = "window.__darkOnionImageAt ? window.__darkOnionImageAt(\(Int(pt.x)), \(Int(pt.y))) : null;"
+            webView.evaluateJavaScript(js) { [weak self, weak webView] raw, _ in
+                guard let self, let webView else { return }
+                let resolvedStr = (raw as? String) ?? self.lastTouchedImageURL?.absoluteString
+                guard let str = resolvedStr, let imgURL = URL(string: str),
+                      ["http", "https"].contains(imgURL.scheme?.lowercased() ?? "") else { return }
+                // Avoid duplicate sheet if WKWebView native link context menu just appeared
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+                    guard Date().timeIntervalSince(self.lastContextMenuAt) > 1.0 else { return }
+                    self.presentImageActionSheet(for: imgURL, in: webView, at: pt)
+                }
+            }
+        }
+
+        private func presentImageActionSheet(for imageURL: URL, in webView: WKWebView, at point: CGPoint) {
+            guard let root = webView.window?.rootViewController else { return }
+            var top = root
+            while let presented = top.presentedViewController { top = presented }
+            guard !(top is UIAlertController) else { return }
+            Task { @MainActor in Haptics.medium() }
+
+            let sheet = UIAlertController(title: imageURL.host, message: L10n.t("Изображение в оригинальном качестве", "Original quality image"), preferredStyle: .actionSheet)
+            sheet.addAction(UIAlertAction(title: L10n.t("Сохранить в галерею", "Save to Photos"), style: .default) { [weak self, weak webView] _ in
+                guard let self, let webView else { return }
+                self.saveImageToGallery(imageURL, from: webView)
+            })
+            sheet.addAction(UIAlertAction(title: L10n.t("Сохранить в Файлы", "Save to Files"), style: .default) { [weak self, weak webView] _ in
+                guard let self, let webView else { return }
+                self.saveImageToFiles(imageURL, from: webView)
+            })
+            sheet.addAction(UIAlertAction(title: L10n.t("Перевести текст на фото", "Translate Photo Text"), style: .default) { [weak self, weak webView] _ in
+                guard let self, let webView else { return }
+                self.runOCROnImage(imageURL, from: webView)
+            })
+            sheet.addAction(UIAlertAction(title: L10n.t("Открыть в новой вкладке", "Open in New Tab"), style: .default) { [weak self] _ in
+                guard let self else { return }
+                Task { @MainActor in self.parent.store.newTab(scope: self.parent.tab.scope, url: imageURL, makeActive: false) }
+            })
+            sheet.addAction(UIAlertAction(title: L10n.t("Скопировать ссылку", "Copy Link"), style: .default) { _ in
+                UIPasteboard.general.string = imageURL.absoluteString
+                Task { @MainActor in Haptics.light() }
+            })
+            sheet.addAction(UIAlertAction(title: L10n.t("Отмена", "Cancel"), style: .cancel))
+            if let pop = sheet.popoverPresentationController {
+                pop.sourceView = webView
+                pop.sourceRect = CGRect(x: point.x, y: point.y, width: 1, height: 1)
+            }
+            top.present(sheet, animated: true)
+        }
+
+        private func fetchRequestHeaders(for targetURL: URL, from webView: WKWebView, completion: @escaping @MainActor (String?, String?, String?) -> Void) {
+            let referer = webView.url?.absoluteString
+            let ua = webView.customUserAgent
+            webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+                let host = targetURL.host?.lowercased() ?? ""
+                let matched = cookies.filter { c in
+                    let dom = c.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+                    return !dom.isEmpty && (host == dom || host.hasSuffix("." + dom))
+                }
+                let header = matched.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+                Task { @MainActor in
+                    completion(header.isEmpty ? nil : header, referer, ua)
+                }
+            }
+        }
+
+        private func saveImageToGallery(_ imageURL: URL, from webView: WKWebView) {
+            fetchRequestHeaders(for: imageURL, from: webView) { [weak self] cookie, referer, ua in
+                guard let self else { return }
+                let useTor = self.parent.tor.phase.isConnected
+                Task {
+                    if let (data, ext) = await ImageSaveService.downloadOriginalImageData(from: imageURL, usingTor: useTor, referer: referer, cookieHeader: cookie, userAgent: ua) {
+                        let baseName = imageURL.deletingPathExtension().lastPathComponent
+                        let safeBase = baseName.isEmpty ? "darkonion-photo" : baseName
+                        let filename = "\(safeBase).\(ext)"
+                        await MainActor.run {
+                            ImageSaveService.saveOriginalImageToPhotos(data: data, filename: filename) { ok, msg in
+                                self.parent.store.showToast(msg, symbol: ok ? "photo.fill" : "exclamationmark.triangle.fill", style: ok ? .success : .warning)
+                            }
+                        }
+                    } else {
+                        await MainActor.run {
+                            self.parent.store.showToast(L10n.t("Не удалось скачать фото", "Failed to download photo"), symbol: "exclamationmark.triangle.fill", style: .warning)
+                        }
+                    }
+                }
+            }
+        }
+
+        private func saveImageToFiles(_ imageURL: URL, from webView: WKWebView) {
+            fetchRequestHeaders(for: imageURL, from: webView) { [weak self] cookie, referer, ua in
+                guard let self else { return }
+                let useTor = self.parent.tor.phase.isConnected
+                Task {
+                    if let (data, ext) = await ImageSaveService.downloadOriginalImageData(from: imageURL, usingTor: useTor, referer: referer, cookieHeader: cookie, userAgent: ua) {
+                        let baseName = imageURL.deletingPathExtension().lastPathComponent
+                        let safeBase = baseName.isEmpty ? "darkonion-photo" : baseName
+                        let filename = "\(safeBase).\(ext)"
+                        await MainActor.run {
+                            let ok = DownloadsManager.shared.saveImageData(data, suggestedName: filename, sourceURL: imageURL.absoluteString)
+                            self.parent.store.showToast(
+                                ok ? L10n.t("Сохранено в Файлы (оригинал)", "Saved to Files (original)") : L10n.t("Не удалось сохранить", "Failed to save"),
+                                symbol: ok ? "folder.fill" : "exclamationmark.triangle.fill",
+                                style: ok ? .success : .warning
+                            )
+                        }
+                    } else {
+                        await MainActor.run {
+                            self.parent.store.showToast(L10n.t("Не удалось скачать фото", "Failed to download photo"), symbol: "exclamationmark.triangle.fill", style: .warning)
+                        }
+                    }
+                }
+            }
+        }
+
+        private func runOCROnImage(_ imageURL: URL, from webView: WKWebView) {
+            fetchRequestHeaders(for: imageURL, from: webView) { [weak self] cookie, referer, ua in
+                guard let self else { return }
+                let useTor = self.parent.tor.phase.isConnected
+                Task {
+                    if let data = await ImageOCRService.downloadImageData(from: imageURL, usingTor: useTor, referer: referer, cookieHeader: cookie, userAgent: ua),
+                       let image = UIImage(data: data) {
+                        let text = await ImageOCRService.recognizeText(from: image)
+                        await MainActor.run {
+                            self.parent.store.ocrExtractedText = text.isEmpty ? L10n.t("Текст на изображении не найден.", "No text found on image.") : text
+                            self.parent.store.showOCRTranslator = true
+                        }
+                    }
+                }
+            }
+        }
+
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
             guard parent.settings.autoHideBarOnScroll, !parent.store.isEditingAddress else { return }
             let y = scrollView.contentOffset.y
@@ -263,16 +496,74 @@ struct WebViewContainer: UIViewRepresentable {
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.name == "darkOnionStats", let dict = message.body as? [String: Any] else { return }
+            let isMainFrame = message.frameInfo.isMainFrame
+            let currentHost = message.webView?.url?.host?.lowercased()
             Task { @MainActor in
                 if let b = dict["blocked"] as? Int { self.parent.settings.totalBlockedTrackers += b }
                 if let r = dict["redirect"] as? Int { self.parent.settings.totalBlockedRedirects += r }
+                if (dict["videoPlay"] as? Bool) == true || (dict["videoTouch"] as? Bool) == true {
+                    self.parent.store.revealVideoHUD(autoHide: true)
+                }
+                if (dict["openVideoDownloader"] as? Bool) == true {
+                    self.parent.store.cancelVideoHUDAutoHide()
+                    self.parent.store.showVideoDownloader = true
+                }
+                if let imgStr = dict["touchedImage"] as? String, let imgURL = URL(string: imgStr) {
+                    self.lastTouchedImageURL = imgURL
+                    self.lastTouchedImageAt = Date()
+                }
+                if let v = dict["detectedVideo"] as? [String: Any], let vURL = v["url"] as? String {
+                    self.parent.store.registerDetectedVideo(
+                        urlString: vURL,
+                        title: (v["title"] as? String) ?? "Video",
+                        host: (v["host"] as? String) ?? "",
+                        hint: (v["hint"] as? String) ?? ""
+                    )
+                }
+                if isMainFrame && self.parent.settings.offerSavePasswords && self.parent.tab.scope != .incognito {
+                    if let focused = dict["passwordFieldFocused"] as? Bool {
+                        if self.parent.store.passwordFieldFocused != focused {
+                            withAnimation(Motion.snappy(reduced: self.parent.settings.reducedMotionOverride)) {
+                                self.parent.store.passwordFieldFocused = focused
+                            }
+                        }
+                    }
+                    if let pwd = dict["passwordSubmitted"] as? [String: Any],
+                       let host = pwd["host"] as? String,
+                       let pass = pwd["password"] as? String,
+                       let currentHost, !currentHost.isEmpty,
+                       host.lowercased() == currentHost {
+                        let user = (pwd["username"] as? String) ?? ""
+                        withAnimation(Motion.snappy(reduced: self.parent.settings.reducedMotionOverride)) {
+                            PasswordManagerService.shared.offerToSave(domain: currentHost, username: user, password: pass)
+                        }
+                    }
+                }
             }
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             guard let url = navigationAction.request.url else { decisionHandler(.allow); return }
             let scheme = url.scheme?.lowercased() ?? ""
-            if ["http", "https", "about", "blob", "data", "file"].contains(scheme) {
+            // Hard block dangerous script schemes
+            if ["javascript", "vbscript"].contains(scheme) {
+                decisionHandler(.cancel)
+                return
+            }
+            // Restrict file: URLs strictly to app's OfflineArchive and Downloads directories
+            if scheme == "file" {
+                let path = url.standardizedFileURL.path
+                let allowedArchive = OfflineArchiveManager.shared.directory.standardizedFileURL.path
+                let allowedDownloads = DownloadsManager.shared.downloadsDirectory.standardizedFileURL.path
+                decisionHandler((path.hasPrefix(allowedArchive) || path.hasPrefix(allowedDownloads)) ? .allow : .cancel)
+                return
+            }
+            if ["http", "https", "about", "blob", "data"].contains(scheme) {
+                // Defense-in-depth fail-closed Kill-Switch enforcement
+                if (scheme == "http" || scheme == "https"), parent.tor.shouldBlockClearnetRequests {
+                    decisionHandler(.cancel)
+                    return
+                }
                 // Block known ad/popunder navigation redirects
                 if parent.settings.effectiveAdBlockMode(for: webView.url?.host) == .premium,
                    let host = url.host?.lowercased(),
@@ -306,7 +597,9 @@ struct WebViewContainer: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             Task { @MainActor in
-                self.parent.store.updateActiveTabMeta(url: webView.url, title: webView.title)
+                if let tabID = self.currentTabID {
+                    self.parent.store.updateTabMeta(tabID: tabID, url: webView.url, title: webView.title)
+                }
                 let darkOn = self.parent.settings.preference(for: webView.url?.host).forceDarkCSS ?? self.parent.settings.forceDarkWebsites
                 if darkOn { self.applyDarkCSS(on: webView, enabled: true) }
                 // Restore comic scroll position softly
@@ -315,7 +608,7 @@ struct WebViewContainer: UIViewRepresentable {
                     webView.evaluateJavaScript(js, completionHandler: nil)
                 }
                 if let tabID = self.currentTabID, !(self.parent.tab.scope == .vault && self.parent.settings.vaultBlurPreviews) {
-                    let snapCfg = WKSnapshotConfiguration(); snapCfg.snapshotWidth = 260
+                    let snapCfg = WKSnapshotConfiguration(); snapCfg.snapshotWidth = 320
                     webView.takeSnapshot(with: snapCfg) { img, _ in
                         if let img { Task { @MainActor in self.parent.store.tabSnapshots[tabID] = img } }
                     }
@@ -343,42 +636,38 @@ struct WebViewContainer: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, contextMenuConfigurationForElement elementInfo: WKContextMenuElementInfo, completionHandler: @escaping (UIContextMenuConfiguration?) -> Void) {
             guard let linkURL = elementInfo.linkURL else { completionHandler(nil); return }
-            let isImage = ["jpg", "jpeg", "png", "webp", "gif", "avif"].contains(linkURL.pathExtension.lowercased())
-            let cfg = UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
-                var items: [UIMenuElement] = [
-                    UIAction(title: "В новой вкладке", image: UIImage(systemName: "plus.square.on.square")) { _ in
-                        Task { @MainActor in self.parent.store.newTab(scope: self.parent.tab.scope, url: linkURL, makeActive: false) }
-                    },
-                    UIAction(title: "В папку «\(self.parent.settings.effectiveVaultName)»", image: UIImage(systemName: "lock.fill")) { _ in
-                        Task { @MainActor in self.parent.store.moveTabToVault(linkURL) }
-                    },
-                    UIAction(title: "Скопировать ссылку", image: UIImage(systemName: "doc.on.doc")) { _ in
-                        UIPasteboard.general.string = linkURL.absoluteString
-                        Task { @MainActor in Haptics.light() }
-                    }
-                ]
-                if isImage {
-                    items.append(UIAction(title: "Сохранить фото оффлайн", image: UIImage(systemName: "photo.badge.arrow.down")) { _ in
-                        Task {
-                            if let data = await ImageOCRService.downloadImageData(from: linkURL, usingTor: self.parent.tor.phase.isConnected) {
-                                await MainActor.run {
-                                    OfflineArchiveManager.shared.saveImage(data: data, title: linkURL.lastPathComponent, sourceURL: linkURL.absoluteString, ext: linkURL.pathExtension.isEmpty ? "jpg" : linkURL.pathExtension)
-                                    self.parent.store.showToast("Фото сохранено оффлайн", symbol: "photo.fill", style: .success)
-                                }
-                            }
-                        }
+            lastContextMenuAt = Date()
+            let linkIsImage = ["jpg", "jpeg", "png", "webp", "gif", "avif", "heic", "bmp"].contains(linkURL.pathExtension.lowercased())
+            let freshTouched = (Date().timeIntervalSince(lastTouchedImageAt) < 1.5) ? lastTouchedImageURL : nil
+            let imageURL: URL? = linkIsImage ? linkURL : freshTouched
+            let cfg = UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self, weak webView] _ in
+                var items: [UIMenuElement] = []
+                if let imgURL = imageURL {
+                    items.append(UIAction(title: L10n.t("Сохранить в галерею", "Save to Photos"), image: UIImage(systemName: "square.and.arrow.down.on.square")) { _ in
+                        guard let self, let webView else { return }
+                        self.saveImageToGallery(imgURL, from: webView)
                     })
-                    items.append(UIAction(title: "Перевести текст на фото", image: UIImage(systemName: "text.viewfinder")) { _ in
-                        Task {
-                            if let data = await ImageOCRService.downloadImageData(from: linkURL, usingTor: self.parent.tor.phase.isConnected),
-                               let image = UIImage(data: data) {
-                                let text = await ImageOCRService.recognizeText(from: image)
-                                await MainActor.run {
-                                    self.parent.store.ocrExtractedText = text.isEmpty ? "Текст на изображении не найден." : text
-                                    self.parent.store.showOCRTranslator = true
-                                }
-                            }
-                        }
+                }
+                items.append(UIAction(title: L10n.t("В новой вкладке", "Open in New Tab"), image: UIImage(systemName: "plus.square.on.square")) { _ in
+                    guard let self else { return }
+                    Task { @MainActor in self.parent.store.newTab(scope: self.parent.tab.scope, url: linkURL, makeActive: false) }
+                })
+                items.append(UIAction(title: L10n.t("В приватную папку", "Send to Private Folder"), image: UIImage(systemName: "lock.fill")) { _ in
+                    guard let self else { return }
+                    Task { @MainActor in self.parent.store.moveTabToVault(linkURL) }
+                })
+                items.append(UIAction(title: L10n.t("Скопировать ссылку", "Copy Link"), image: UIImage(systemName: "doc.on.doc")) { _ in
+                    UIPasteboard.general.string = linkURL.absoluteString
+                    Task { @MainActor in Haptics.light() }
+                })
+                if let imgURL = imageURL {
+                    items.append(UIAction(title: L10n.t("Сохранить в Файлы", "Save to Files"), image: UIImage(systemName: "folder")) { _ in
+                        guard let self, let webView else { return }
+                        self.saveImageToFiles(imgURL, from: webView)
+                    })
+                    items.append(UIAction(title: L10n.t("Перевести текст на фото", "Translate Photo Text"), image: UIImage(systemName: "text.viewfinder")) { _ in
+                        guard let self, let webView else { return }
+                        self.runOCROnImage(imgURL, from: webView)
                     })
                 }
                 return UIMenu(title: linkURL.host ?? "Ссылка", children: items)

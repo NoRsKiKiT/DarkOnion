@@ -89,6 +89,14 @@ struct BottomLiquidBar: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(LiquidPressStyle())
+                    .contextMenu {
+                        Button(tor.phase.isConnected ? L10n.t("Выключить Tor", "Disconnect Tor") : L10n.t("Включить Tor", "Connect Tor"),
+                               systemImage: "power") {
+                            tor.toggleConnection()
+                        }
+                        Button(L10n.t("Управление Tor", "Tor Control"), systemImage: "slider.horizontal.3") { onOpenTorSheet() }
+                        Button(L10n.t("Мосты и пинг", "Bridges & Ping"), systemImage: "antenna.radiowaves.left.and.right") { store.showBridgesSheet = true }
+                    }
 
                     Button {
                         Haptics.selection()
@@ -99,7 +107,7 @@ struct BottomLiquidBar: View {
                     } label: {
                         HStack(spacing: 5) {
                             Text(displayAddressText)
-                                .font(.system(size: collapsed ? 13.5 : (metrics.isCompact ? 15 : 16), weight: isOnHomePage ? .regular : .medium))
+                                .font(ThemePalette.uiFont(collapsed ? 13.5 : (metrics.isCompact ? 15 : 16), weight: isOnHomePage ? .regular : .medium))
                                 .foregroundStyle(isOnHomePage ? ThemePalette.secondaryText(highContrast: settings.highContrastText) : iconTint)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
@@ -150,25 +158,15 @@ struct BottomLiquidBar: View {
                     }
             )
 
-            // RIGHT: Tabs Button
+            // RIGHT: Tabs Button (clean Safari circle, no count badge)
             Button {
                 Haptics.medium(); store.showTabsOverview = true
             } label: {
                 ZStack {
                     LiquidGlassBackground(shape: Circle(), tintOpacity: settings.glassOpacity, interactive: true)
-                    ZStack(alignment: .topTrailing) {
-                        Image(systemName: "square.on.square")
-                            .font(.system(size: collapsed ? 16 : (metrics.isCompact ? 17 : 18.5), weight: .medium))
-                            .foregroundStyle(iconTint.opacity(0.94))
-                        if store.visibleBadgeCount > 1 && !collapsed {
-                            Text("\(min(99, store.visibleBadgeCount))")
-                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                                .foregroundStyle(isLight ? .white : .black)
-                                .padding(.horizontal, 4).padding(.vertical, 1)
-                                .background(Capsule().fill(isLight ? Color.black : Color.white))
-                                .offset(x: 9, y: -7)
-                        }
-                    }
+                    Image(systemName: "square.on.square")
+                        .font(.system(size: collapsed ? 16 : (metrics.isCompact ? 17 : 18.5), weight: .medium))
+                        .foregroundStyle(iconTint.opacity(0.94))
                 }
                 .frame(width: collapsed ? 38 : metrics.bottomBarButtonSize, height: collapsed ? 38 : metrics.bottomBarButtonSize)
             }
@@ -177,8 +175,8 @@ struct BottomLiquidBar: View {
                 Button(L10n.t("Новая вкладка", "New Tab"), systemImage: "plus") { store.newTab(scope: .regular) }
                 Button(L10n.t("Поиск вкладок", "Search Tabs"), systemImage: "magnifyingglass") { store.showTabSearch = true }
                 Button(L10n.t("Инкогнито", "Incognito"), systemImage: "eyeglasses") { store.newTab(scope: .incognito) }
-                Button(L10n.t("Папка «\(settings.effectiveVaultName)»", "Vault «\(settings.effectiveVaultName)»"), systemImage: "lock.fill") {
-                    store.activeScope = .vault; store.showTabsOverview = true
+                Button(settings.neutralVaultLabel, systemImage: "lock.fill") {
+                    store.showTabsOverview = true
                 }
             }
         }

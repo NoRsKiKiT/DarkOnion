@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import Vision
+import Photos
 import Combine
 
 // MARK: - Offline Page & Image Archive (Comic chapters & single photos)
@@ -29,15 +30,13 @@ final class OfflineArchiveManager: ObservableObject {
     @Published var items: [OfflineArchiveItem] = []
 
     private let key = "DarkOnion.OfflineArchive.v1"
-
-    var directory: URL {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-        let dir = docs.appendingPathComponent("OfflineArchive", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }
+    let directory: URL
 
     private init() {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        let dir = docs.appendingPathComponent("OfflineArchive", isDirectory: true)
+        FileProtectionHelper.hardenDirectory(dir)
+        self.directory = dir
         load()
     }
 
@@ -49,7 +48,7 @@ final class OfflineArchiveManager: ObservableObject {
         let safe = "page-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(6)).webarchive"
         let url = directory.appendingPathComponent(safe)
         do {
-            try data.write(to: url, options: .atomic)
+            try data.write(to: url, options: [.atomic, .completeFileProtection])
             let entry = OfflineArchiveItem(
                 title: title.isEmpty ? sourceURL : title,
                 sourceURL: sourceURL,
@@ -69,7 +68,7 @@ final class OfflineArchiveManager: ObservableObject {
         let safe = "img-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(6)).\(ext)"
         let url = directory.appendingPathComponent(safe)
         do {
-            try data.write(to: url, options: .atomic)
+            try data.write(to: url, options: [.atomic, .completeFileProtection])
             let entry = OfflineArchiveItem(
                 title: title.isEmpty ? "Фото" : title,
                 sourceURL: sourceURL,
@@ -100,14 +99,91 @@ final class OfflineArchiveManager: ObservableObject {
     }
 
     private func load() {
-        guard let data = UserDefaults.standard.data(forKey: key),
-              let decoded = try? JSONDecoder().decode([OfflineArchiveItem].self, from: data) else { return }
-        items = decoded
+        if let decoded = SecureCryptoBox.loadEncrypted([OfflineArchiveItem].self, forKey: key) {
+            items = decoded
+        }
     }
 
     private func save() {
-        if let data = try? JSONEncoder().encode(items) {
-            UserDefaults.standard.set(data, forKey: key)
+        SecureCryptoBox.saveEncrypted(items, forKey: key)
+    }
+}
+
+// MARK: - Original-Quality Photo Saver (Photos Gallery, Zero Recompression)
+
+enum ImageSaveService {
+    static func downloadOriginalImageData(
+        from url: URL,
+        usingTor: Bool,
+        referer: String? = nil,
+        cookieHeader: String? = nil,
+        userAgent: String? = nil
+    ) async -> (Data, String)? {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 25
+        if usingTor, let proxy = await TorManager.shared.activeProxyConfiguration {
+            cfg.proxyConfigurations = [proxy]
+        }
+        let session = URLSession(configuration: cfg)
+        defer { session.invalidateAndCancel() }
+        var req = URLRequest(url: url)
+        if let referer, !referer.isEmpty { req.setValue(referer, forHTTPHeaderField: "Referer") }
+        if let cookieHeader, !cookieHeader.isEmpty { req.setValue(cookieHeader, forHTTPHeaderField: "Cookie") }
+        if let userAgent, !userAgent.isEmpty { req.setValue(userAgent, forHTTPHeaderField: "User-Agent") }
+        guard let (data, resp) = try? await session.data(for: req),
+              let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              !data.isEmpty else {
+            return nil
+        }
+        let mime = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+        let urlExt = url.pathExtension.lowercased()
+        let ext: String
+        if ["jpg", "jpeg", "png", "gif", "webp", "heic", "avif", "bmp", "tif", "tiff"].contains(urlExt) {
+            ext = urlExt
+        } else if mime.contains("png") { ext = "png" }
+        else if mime.contains("gif") { ext = "gif" }
+        else if mime.contains("webp") { ext = "webp" }
+        else if mime.contains("heic") { ext = "heic" }
+        else if mime.contains("avif") { ext = "avif" }
+        else { ext = "jpg" }
+        return (data, ext)
+    }
+
+    static func saveOriginalImageToPhotos(data: Data, filename: String, completion: @escaping @MainActor (Bool, String) -> Void) {
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+            guard status == .authorized || status == .limited else {
+                Task { @MainActor in
+                    completion(false, L10n.t("Разрешите доступ к Фото в Настройках iOS", "Allow Photos access in iOS Settings"))
+                }
+                return
+            }
+            PHPhotoLibrary.shared().performChanges({
+                let req = PHAssetCreationRequest.forAsset()
+                let opts = PHAssetResourceCreationOptions()
+                opts.originalFilename = filename
+                req.addResource(with: .photo, data: data, options: opts)
+            }) { ok, err in
+                if ok {
+                    Task { @MainActor in
+                        completion(true, L10n.t("Сохранено в галерею (оригинал)", "Saved to Photos (original)"))
+                    }
+                } else if let img = UIImage(data: data) {
+                    // Fallback only if Photos rejects raw container (e.g. legacy WebP/AVIF)
+                    PHPhotoLibrary.shared().performChanges({
+                        PHAssetChangeRequest.creationRequestForAsset(from: img)
+                    }) { ok2, err2 in
+                        Task { @MainActor in
+                            completion(ok2, ok2
+                                ? L10n.t("Сохранено в галерею", "Saved to Photos")
+                                : (err2?.localizedDescription ?? err?.localizedDescription ?? L10n.t("Не удалось сохранить фото", "Failed to save photo")))
+                        }
+                    }
+                } else {
+                    Task { @MainActor in
+                        completion(false, err?.localizedDescription ?? L10n.t("Не удалось сохранить фото", "Failed to save photo"))
+                    }
+                }
+            }
         }
     }
 }
@@ -116,7 +192,7 @@ final class OfflineArchiveManager: ObservableObject {
 
 enum ImageOCRService {
     static func recognizeText(from image: UIImage) async -> String {
-        guard let cgImage = image.cgImage else { return "" }
+        guard let cgImage = downscaledForOCR(image) ?? image.cgImage else { return "" }
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let request = VNRecognizeTextRequest { req, _ in
@@ -137,17 +213,28 @@ enum ImageOCRService {
         }
     }
 
-    static func downloadImageData(from url: URL, usingTor: Bool) async -> Data? {
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 12
-        if usingTor, let proxy = await TorManager.shared.activeProxyConfiguration {
-            cfg.proxyConfigurations = [proxy]
-        }
-        let session = URLSession(configuration: cfg)
-        guard let (data, resp) = try? await session.data(from: url),
-              let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            return nil
-        }
-        return data
+    private static func downscaledForOCR(_ image: UIImage, maxDimension: CGFloat = 1800) -> CGImage? {
+        let size = image.size
+        let longest = max(size.width, size.height)
+        guard longest > maxDimension, let cg = image.cgImage else { return nil }
+        let ratio = maxDimension / longest
+        let newW = max(1, Int(size.width * ratio))
+        let newH = max(1, Int(size.height * ratio))
+        guard let ctx = CGContext(
+            data: nil,
+            width: newW,
+            height: newH,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        ctx.interpolationQuality = .high
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: newW, height: newH))
+        return ctx.makeImage()
+    }
+
+    static func downloadImageData(from url: URL, usingTor: Bool, referer: String? = nil, cookieHeader: String? = nil, userAgent: String? = nil) async -> Data? {
+        await ImageSaveService.downloadOriginalImageData(from: url, usingTor: usingTor, referer: referer, cookieHeader: cookieHeader, userAgent: userAgent)?.0
     }
 }

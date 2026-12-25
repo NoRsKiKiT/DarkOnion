@@ -45,7 +45,7 @@ struct DarkOnionApp: App {
                         Task { await bridgeStore.updateFromNetwork() }
                     }
                 }
-                if settings.autoConnectTor && tor.phase == .disconnected {
+                if settings.hasCompletedOnboarding && settings.autoConnectTor && tor.phase == .disconnected {
                     tor.connect()
                 }
             }
@@ -62,6 +62,10 @@ struct DarkOnionApp: App {
                     isActive: newPhase == .active,
                     isBackground: newPhase == .background
                 )
+                if newPhase == .background {
+                    browser.flushPendingSaves()
+                    PasswordManagerService.shared.lock()
+                }
             }
         }
     }

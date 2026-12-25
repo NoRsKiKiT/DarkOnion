@@ -6,13 +6,10 @@ struct RootBrowserView: View {
     @ObservedObject var bridgeStore: BridgeStore
     @ObservedObject var settings: AppSettings
     @ObservedObject var vaultAuth: VaultAuthManager
+    @ObservedObject private var passwordManager = PasswordManagerService.shared
 
     @StateObject private var voiceService = VoiceSearchService()
     @State private var showVoiceSheet = false
-
-    private var vaultTabList: [TabItem] {
-        store.tabs.filter { $0.scope == .vault }
-    }
 
     var body: some View {
         GeometryReader { geo in
@@ -62,45 +59,30 @@ struct RootBrowserView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
-                // Compact Quick Comic/Vault Prev-Next Tab Pill when browsing inside porno scope!
-                if store.activeScope == .vault && vaultAuth.isUnlocked && store.activeTab?.url != nil && vaultTabList.count > 1 && !store.showVideoHUD {
-                    VStack {
-                        Spacer()
-                        HStack {
-                            Spacer()
-                            HStack(spacing: 2) {
-                                Button { store.switchTabByOffset(-1) } label: {
-                                    Image(systemName: "chevron.left").font(.system(size: 13, weight: .bold)).foregroundStyle(.white).frame(width: 32, height: 32)
-                                }
-                                Text("\(vaultTabList.count)")
-                                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                                    .foregroundStyle(.white.opacity(0.72))
-                                Button { store.switchTabByOffset(1) } label: {
-                                    Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold)).foregroundStyle(.white).frame(width: 32, height: 32)
-                                }
-                            }
-                            .padding(.horizontal, 6)
-                            .background { LiquidGlassBackground(shape: Capsule(), tintOpacity: 0.72, interactive: true) }
-                            .padding(.trailing, 18)
-                            .padding(.bottom, metrics.bottomBarCapsuleHeight + 24)
-                        }
-                    }
-                }
-
-                // Floating Advanced Video HUD
+                // Floating Advanced Video HUD (auto-opens on play, auto-hides after 4s)
                 if store.showVideoHUD && store.activeTab?.url != nil {
                     VStack {
                         Spacer()
-                        VideoHUDOverlay(store: store)
-                            .padding(.bottom, metrics.bottomBarCapsuleHeight + 26)
+                        VideoHUDOverlay(store: store, settings: settings)
+                            .padding(.bottom, metrics.bottomBarCapsuleHeight + 22)
                     }
-                    .transition(.scale.combined(with: .opacity))
+                    .transition(.scale(scale: 0.92).combined(with: .opacity))
                     .zIndex(18)
                 }
 
                 // Floating Three-Piece Liquid Glass Bottom Bar
                 VStack {
                     Spacer()
+                    if let pending = passwordManager.pendingSavePrompt {
+                        passwordSaveBanner(pending)
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 8)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else if store.passwordFieldFocused && settings.offerSavePasswords && store.activeTab?.scope != .incognito && store.activeTab?.url != nil {
+                        passwordAutofillPill
+                            .padding(.bottom, 8)
+                            .transition(.scale(scale: 0.92).combined(with: .opacity))
+                    }
                     if let toast = store.toast {
                         ToastBanner(message: toast)
                             .padding(.bottom, 10)
@@ -126,6 +108,12 @@ struct RootBrowserView: View {
 
                 if showVoiceSheet {
                     voiceListeningOverlay.zIndex(25)
+                }
+
+                if !settings.hasCompletedOnboarding {
+                    OnboardingView(settings: settings, tor: tor, browser: store)
+                        .transition(.opacity)
+                        .zIndex(80)
                 }
 
                 if vaultAuth.showPrivacyShield {
@@ -159,6 +147,7 @@ struct RootBrowserView: View {
         .sheet(isPresented: $store.showReaderMode) { ReaderModeView(title: store.readerTitle, blocks: store.readerBlocks) }
         .sheet(isPresented: $store.showOCRTranslator) { OCRTranslatorSheet(store: store, settings: settings) }
         .sheet(isPresented: $store.showOfflineArchive) { OfflineArchiveView(store: store, settings: settings) }
+        .sheet(isPresented: $store.showVideoDownloader) { VideoDownloaderSheet(store: store, tor: tor, settings: settings) }
         .sheet(isPresented: $store.showQRScanner) {
             QRScannerSheet { scanned in
                 if scanned.lowercased().hasPrefix("obfs4 ") || scanned.lowercased().hasPrefix("webtunnel ") || scanned.lowercased().hasPrefix("bridge ") {
@@ -169,6 +158,7 @@ struct RootBrowserView: View {
         }
         .sheet(isPresented: $store.showDownloadsSheet) { DownloadsView(settings: settings) }
         .sheet(isPresented: $store.showHistorySheet) { HistoryView(store: store, settings: settings) }
+        .sheet(isPresented: $store.showPasswordManager) { PasswordManagerView(settings: settings) }
         .alert(L10n.t("Открыть внешнее приложение?", "Open external app?"), isPresented: Binding(
             get: { store.pendingExternalURL != nil },
             set: { if !$0 { store.pendingExternalURL = nil } }
@@ -264,5 +254,97 @@ struct RootBrowserView: View {
                 }
             }
         }
+    }
+
+    // MARK: - Chrome-style Password Save Prompt & Face ID Autofill Pill
+
+    private func passwordSaveBanner(_ pending: PendingPasswordSave) -> some View {
+        let isLight = settings.themeMode == .light
+        let primary = ThemePalette.primaryText(highContrast: true)
+        let secondary = ThemePalette.secondaryText(highContrast: true)
+        return HStack(spacing: 10) {
+            TelegramSquircleIcon(symbol: "key.fill", colors: [Color(hex: "0A84FF")], size: 30)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(L10n.t("Сохранить пароль?", "Save password?"))
+                    .font(ThemePalette.uiFont(13.5, weight: .semibold))
+                    .foregroundStyle(primary)
+                Text(pending.username.isEmpty ? pending.domain : "\(pending.username) • \(pending.domain)")
+                    .font(ThemePalette.uiFont(11.5))
+                    .foregroundStyle(secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            Button(L10n.t("Нет", "No")) {
+                withAnimation(Motion.snappy(reduced: settings.reducedMotionOverride)) {
+                    passwordManager.dismissPendingSave()
+                }
+            }
+            .font(ThemePalette.uiFont(12.5, weight: .medium))
+            .foregroundStyle(secondary)
+            .buttonStyle(.plain)
+
+            Button {
+                Task {
+                    let ok = await passwordManager.confirmPendingSave()
+                    if ok {
+                        store.showToast(L10n.t("Пароль сохранён (AES-256)", "Password saved (AES-256)"), symbol: "key.fill", style: .success)
+                    }
+                }
+            } label: {
+                Text(L10n.t("Сохранить", "Save"))
+                    .font(ThemePalette.uiFont(12.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Color(hex: "0A84FF")))
+            }
+            .buttonStyle(LiquidPressStyle())
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(ThemePalette.surface(mode: settings.themeMode))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.12), lineWidth: 0.7))
+        )
+        .shadow(color: .black.opacity(isLight ? 0.12 : 0.45), radius: 12, y: 6)
+    }
+
+    private var passwordAutofillPill: some View {
+        let primary = ThemePalette.primaryText(highContrast: true)
+        return Button {
+            Haptics.light()
+            Task {
+                let host = store.activeTab?.url?.host
+                let wasUnlocked = passwordManager.isUnlocked
+                guard wasUnlocked || (await passwordManager.unlock(reason: L10n.t("Заполнить пароль для \(host ?? "сайта")", "Fill password for \(host ?? "site")"))) else {
+                    return
+                }
+                let matches = passwordManager.matchingCredentials(for: host)
+                if let first = matches.first, matches.count == 1 {
+                    store.fillLoginCommand?(first.username, first.password)
+                    store.passwordFieldFocused = false
+                    if !wasUnlocked { passwordManager.lock() }
+                    store.showToast(L10n.t("Пароль подставлен", "Password filled"), symbol: "key.fill", style: .success)
+                } else {
+                    store.showPasswordManager = true
+                }
+            }
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "key.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color(hex: "0A84FF"))
+                Text(L10n.t("Заполнить пароль (Face ID)", "Autofill Password (Face ID)"))
+                    .font(ThemePalette.uiFont(12.5, weight: .semibold))
+                    .foregroundStyle(primary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background {
+                LiquidGlassBackground(shape: Capsule(), tintOpacity: max(0.75, settings.glassOpacity), interactive: true)
+            }
+        }
+        .buttonStyle(LiquidPressStyle())
     }
 }

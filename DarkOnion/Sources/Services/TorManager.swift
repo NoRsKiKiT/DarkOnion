@@ -126,7 +126,9 @@ final class TorManager: ObservableObject {
                 ptr = current.pointee.ifa_next
             }
         }
-        isExternalVPNActive = foundVPN
+        if isExternalVPNActive != foundVPN {
+            isExternalVPNActive = foundVPN
+        }
     }
 
     // MARK: - Connect / Failover / Disconnect
@@ -186,8 +188,8 @@ final class TorManager: ObservableObject {
         let supportDir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         let torDir = supportDir.appendingPathComponent("DarkOnionTor", isDirectory: true)
         let ptDir = supportDir.appendingPathComponent("DarkOnionPT", isDirectory: true)
-        try? fm.createDirectory(at: torDir, withIntermediateDirectories: true)
-        try? fm.createDirectory(at: ptDir, withIntermediateDirectories: true)
+        FileProtectionHelper.hardenDirectory(torDir)
+        FileProtectionHelper.hardenDirectory(ptDir)
 
         let config = TorConfiguration()
         config.ignoreMissingTorrc = true
@@ -262,8 +264,10 @@ final class TorManager: ObservableObject {
                         let line = b.rawLine.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "^[Bb]ridge\\s+", with: "", options: .regularExpression)
                         extraArgs.append(contentsOf: ["--Bridge", line])
                     }
-                    chosenLabel = "Мост \(usable.first!.transport.title)"
-                    if let ping = usable.first?.latencyMs { recordLatency(ping) }
+                    if let firstUsable = usable.first {
+                        chosenLabel = "Мост \(firstUsable.transport.title)"
+                        if let ping = firstUsable.latencyMs { recordLatency(ping) }
+                    }
                 }
             }
         }
@@ -365,7 +369,11 @@ final class TorManager: ObservableObject {
                 guard error == nil, let portValue = portNum?.uint16Value, portValue > 0 else {
                     self.phase = .error(error?.localizedDescription ?? "Не получен SOCKS5-порт"); self.syncLiveActivity(); return
                 }
-                self.socksHost = (host?.isEmpty == false ? host! : "127.0.0.1")
+                if let host, !host.isEmpty {
+                    self.socksHost = host
+                } else {
+                    self.socksHost = "127.0.0.1"
+                }
                 self.socksPort = portValue
                 self.activeTransportLabel = label
                 self.phase = .connected

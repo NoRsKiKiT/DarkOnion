@@ -30,6 +30,7 @@ final class BrowserStore: ObservableObject {
     @Published var videoLocked: Bool = false
     @Published var videoBrightnessBoost: Bool = false
     @Published var videoSpeed: Double = 1.0
+    @Published var detectedVideos: [DetectedVideoItem] = []
 
     // Modals & sheets
     @Published var showTorSheet: Bool = false
@@ -49,14 +50,21 @@ final class BrowserStore: ObservableObject {
     @Published var showOCRTranslator: Bool = false
     @Published var ocrExtractedText: String = ""
     @Published var showOfflineArchive: Bool = false
+    @Published var showVideoDownloader: Bool = false
     @Published var showQRScanner: Bool = false
     @Published var showDownloadsSheet: Bool = false
     @Published var showHistorySheet: Bool = false
+    @Published var showPasswordManager: Bool = false
+    @Published var passwordFieldFocused: Bool = false
     @Published var pendingExternalURL: URL?
 
-    // Toast feedback
+    // Toast feedback & Video HUD auto-hide timer
     @Published var toast: ToastMessage?
     private var toastTask: Task<Void, Never>?
+    private var videoHUDHideTask: Task<Void, Never>?
+    private var debouncedTabsSaveTask: Task<Void, Never>?
+    private var debouncedHistorySaveTask: Task<Void, Never>?
+    var boundWebViewID: ObjectIdentifier?
 
     // Snapshots cache for tab switcher (in-memory only)
     @Published var tabSnapshots: [UUID: UIImage] = [:]
@@ -71,11 +79,14 @@ final class BrowserStore: ObservableObject {
     var extractReaderCommand: ((@escaping (String, [String]) -> Void) -> Void)?
     var saveOfflineArchiveCommand: (() -> Void)?
     var extractImagesForOCRCommand: ((@escaping ([URL]) -> Void) -> Void)?
+    var fetchCookiesForURLCommand: ((URL, @escaping (String?, String?, String?) -> Void) -> Void)?
     var videoSeekCommand: ((Double) -> Void)?
     var videoSpeedCommand: ((Double) -> Void)?
     var videoPiPCommand: (() -> Void)?
     var toggleDarkCSSCommand: ((Bool) -> Void)?
     var clearFindCommand: (() -> Void)?
+    var rescanVideosCommand: (() -> Void)?
+    var fillLoginCommand: ((String, String) -> Void)?
 
     // Isolated persistent datastore ID for Vault (`porno`) so comics keep login/chapter while isolated from regular tabs
     let vaultDataStoreUUID = UUID(uuidString: "D48B0A10-1234-4B9E-8F55-2026DA091000")!
@@ -90,18 +101,6 @@ final class BrowserStore: ObservableObject {
         loadAll()
         if favorites.isEmpty {
             seedDefaultFavorites()
-        }
-        if vaultCollections.isEmpty {
-            vaultCollections = [
-                VaultCollection(name: "Комиксы", icon: "book.pages.fill", colorHex: "60A5FA"),
-                VaultCollection(name: "Видео", icon: "play.rectangle.fill", colorHex: "F87171"),
-                VaultCollection(name: "Позже", icon: "bookmark.fill", colorHex: "FBBF24")
-            ]
-            saveCollections()
-        }
-        if vaultTags.isEmpty {
-            vaultTags = VaultTag.defaults
-            saveTags()
         }
         if tabs(for: .regular).isEmpty {
             let startTab = TabItem(scope: .regular, title: "DarkOnion", urlString: nil)
@@ -139,7 +138,7 @@ final class BrowserStore: ObservableObject {
     // MARK: - Default Favorites (Approved 6 Tor Search Engines)
 
     private func seedDefaultFavorites() {
-        favorites = SearchEngine.allCases.map { engine in
+        favorites = SearchEngine.startPageDefaults.map { engine in
             FavoriteItem(
                 title: engine.title,
                 urlString: engine.homeURL.absoluteString,
@@ -212,11 +211,37 @@ final class BrowserStore: ObservableObject {
         if let idx = tabs.firstIndex(where: { $0.id == tab.id }) {
             tabs[idx].lastAccessedAt = Date()
         }
+        detectedVideos.removeAll()
         isBarCollapsed = false
         showTabsOverview = false
         syncActiveAddress()
         saveTabs()
         Haptics.selection()
+    }
+
+    func registerDetectedVideo(urlString: String, title: String, host: String, hint: String) {
+        let lower = urlString.lowercased()
+        let fmt: VideoStreamFormat
+        if lower.contains(".m3u8") { fmt = .hls }
+        else if lower.contains(".webm") { fmt = .webm }
+        else if lower.contains(".mov") { fmt = .mov }
+        else if lower.contains(".m4v") { fmt = .m4v }
+        else { fmt = .mp4 }
+        guard !detectedVideos.contains(where: { $0.id == urlString }) else { return }
+        detectedVideos.insert(
+            DetectedVideoItem(
+                id: urlString,
+                urlString: urlString,
+                title: title.isEmpty ? "Video" : title,
+                format: fmt,
+                qualityHint: hint,
+                pageHost: host.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
+            ),
+            at: 0
+        )
+        if detectedVideos.count > 24 {
+            detectedVideos.removeLast()
+        }
     }
 
     func closeTab(_ tab: TabItem) {
@@ -316,23 +341,93 @@ final class BrowserStore: ObservableObject {
         saveTabs()
     }
 
-    func updateActiveTabMeta(url: URL?, title: String?) {
-        guard let idx = tabs.firstIndex(where: { $0.id == activeTabID }) else { return }
+    func updateTabMeta(tabID: UUID, url: URL?, title: String?) {
+        guard let idx = tabs.firstIndex(where: { $0.id == tabID }) else { return }
+        var changed = false
         if let url {
-            tabs[idx].urlString = url.absoluteString
-            if !isEditingAddress {
-                addressInput = url.absoluteString
+            let newURL = url.absoluteString
+            if tabs[idx].urlString != newURL {
+                tabs[idx].urlString = newURL
+                changed = true
+            }
+            if tabID == activeTabID && !isEditingAddress && addressInput != newURL {
+                addressInput = newURL
             }
         }
-        if let title, !title.trimmingCharacters(in: .whitespaces).isEmpty {
-            tabs[idx].title = title
+        if let title {
+            let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty && tabs[idx].title != trimmed {
+                tabs[idx].title = trimmed
+                changed = true
+            }
         }
+        guard changed else { return }
         tabs[idx].lastAccessedAt = Date()
-        saveTabs()
+        scheduleTabsSave()
 
         if let url, tabs[idx].scope == .regular, AppSettings.shared.saveHistory {
             recordHistory(title: tabs[idx].title, url: url)
         }
+    }
+
+    func updateActiveTabMeta(url: URL?, title: String?) {
+        guard let id = activeTabID else { return }
+        updateTabMeta(tabID: id, url: url, title: title)
+    }
+
+    func moveTab(fromID: UUID, toID: UUID, in scope: TabScope) {
+        guard fromID != toID else { return }
+        var scopeItems = tabs.filter { $0.scope == scope }
+        guard let fromIdx = scopeItems.firstIndex(where: { $0.id == fromID }),
+              let toIdx = scopeItems.firstIndex(where: { $0.id == toID }) else { return }
+        let moving = scopeItems.remove(at: fromIdx)
+        scopeItems.insert(moving, at: toIdx)
+
+        var rebuilt: [TabItem] = []
+        var scopeCursor = 0
+        for item in tabs {
+            if item.scope == scope {
+                rebuilt.append(scopeItems[scopeCursor])
+                scopeCursor += 1
+            } else {
+                rebuilt.append(item)
+            }
+        }
+        tabs = rebuilt
+        saveTabs()
+        Haptics.selection()
+    }
+
+    func revealVideoHUD(autoHide: Bool = true) {
+        guard AppSettings.shared.videoHUDEnabled else { return }
+        withAnimation(Motion.snappy(reduced: AppSettings.shared.reducedMotionOverride)) {
+            showVideoHUD = true
+        }
+        if autoHide && !videoLocked {
+            bumpVideoHUDTimer()
+        } else {
+            cancelVideoHUDAutoHide()
+        }
+    }
+
+    func bumpVideoHUDTimer() {
+        cancelVideoHUDAutoHide()
+        guard !videoLocked else { return }
+        videoHUDHideTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self, !self.videoLocked else { return }
+                withAnimation(Motion.snappy(reduced: AppSettings.shared.reducedMotionOverride)) {
+                    self.showVideoHUD = false
+                }
+            }
+        }
+    }
+
+    func cancelVideoHUDAutoHide() {
+        videoHUDHideTask?.cancel()
+        videoHUDHideTask = nil
     }
 
     func toggleDesktopModeForActiveTab() {
@@ -345,9 +440,8 @@ final class BrowserStore: ObservableObject {
 
     func sendActiveTabToVault(collectionID: UUID? = nil, mediaType: VaultMediaType = .auto) {
         guard let current = activeTab, let url = current.url else { return }
-        let name = AppSettings.shared.effectiveVaultName
-        newTab(scope: .vault, url: url, makeActive: false, collectionID: collectionID, mediaType: mediaType)
-        showToast("Сохранено в «\(name)»", symbol: "lock.fill", style: .success)
+        newTab(scope: .vault, url: url, makeActive: false, collectionID: nil, mediaType: mediaType)
+        showToast(L10n.t("Сохранено в приватную папку", "Saved to Private Folder"), symbol: "lock.fill", style: .success)
     }
 
     func moveTabToVault(_ url: URL, title: String? = nil) {
@@ -357,8 +451,7 @@ final class BrowserStore: ObservableObject {
             tab = tabs[idx]
             saveTabs()
         }
-        let name = AppSettings.shared.effectiveVaultName
-        showToast("Открыто в «\(name)»", symbol: "lock.shield.fill", style: .success)
+        showToast(L10n.t("Открыто в приватной папке", "Opened in Private Folder"), symbol: "lock.shield.fill", style: .success)
     }
 
     func syncActiveAddress() {
@@ -465,7 +558,7 @@ final class BrowserStore: ObservableObject {
         if history.count > 250 {
             history.removeLast(history.count - 250)
         }
-        saveHistory()
+        scheduleHistorySave()
     }
 
     func clearHistory() {
@@ -594,56 +687,82 @@ final class BrowserStore: ObservableObject {
     // MARK: - Persistence
 
     private func loadAll() {
-        let d = UserDefaults.standard
-        if let data = d.data(forKey: tabsKey), let decoded = try? JSONDecoder().decode([TabItem].self, from: data) {
+        if let decoded = SecureCryptoBox.loadEncrypted([TabItem].self, forKey: tabsKey) {
             if AppSettings.shared.restoreLastSession {
                 tabs = decoded.filter { $0.scope != .incognito }
             } else {
                 tabs = decoded.filter { $0.scope == .vault }
             }
         }
-        if let data = d.data(forKey: favoritesKey), let decoded = try? JSONDecoder().decode([FavoriteItem].self, from: data) {
+        if let decoded = SecureCryptoBox.loadEncrypted([FavoriteItem].self, forKey: favoritesKey) {
             favorites = decoded
         }
-        if let data = d.data(forKey: historyKey), let decoded = try? JSONDecoder().decode([HistoryEntry].self, from: data) {
+        if let decoded = SecureCryptoBox.loadEncrypted([HistoryEntry].self, forKey: historyKey) {
             history = decoded
         }
-        if let data = d.data(forKey: collectionsKey), let decoded = try? JSONDecoder().decode([VaultCollection].self, from: data) {
+        if let decoded = SecureCryptoBox.loadEncrypted([VaultCollection].self, forKey: collectionsKey) {
             vaultCollections = decoded
         }
-        if let data = d.data(forKey: tagsKey), let decoded = try? JSONDecoder().decode([VaultTag].self, from: data) {
+        if let decoded = SecureCryptoBox.loadEncrypted([VaultTag].self, forKey: tagsKey) {
             vaultTags = decoded
         }
     }
 
-    private func saveTags() {
-        if let data = try? JSONEncoder().encode(vaultTags) {
-            UserDefaults.standard.set(data, forKey: tagsKey)
+    private func scheduleTabsSave() {
+        debouncedTabsSaveTask?.cancel()
+        debouncedTabsSaveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 280_000_000)
+            guard !Task.isCancelled else { return }
+            self?.saveTabs()
+            self?.debouncedTabsSaveTask = nil
         }
+    }
+
+    private func scheduleHistorySave() {
+        debouncedHistorySaveTask?.cancel()
+        debouncedHistorySaveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled else { return }
+            self?.saveHistory()
+            self?.debouncedHistorySaveTask = nil
+        }
+    }
+
+    func flushPendingSaves() {
+        if debouncedTabsSaveTask != nil {
+            debouncedTabsSaveTask?.cancel()
+            debouncedTabsSaveTask = nil
+            saveTabs()
+        }
+        if debouncedHistorySaveTask != nil {
+            debouncedHistorySaveTask?.cancel()
+            debouncedHistorySaveTask = nil
+            saveHistory()
+        }
+    }
+
+    private func saveTags() {
+        SecureCryptoBox.saveEncrypted(vaultTags, forKey: tagsKey)
     }
 
     private func saveTabs() {
+        debouncedTabsSaveTask?.cancel()
+        debouncedTabsSaveTask = nil
         let persistable = tabs.filter { $0.scope != .incognito }
-        if let data = try? JSONEncoder().encode(persistable) {
-            UserDefaults.standard.set(data, forKey: tabsKey)
-        }
+        SecureCryptoBox.saveEncrypted(persistable, forKey: tabsKey)
     }
 
     private func saveFavorites() {
-        if let data = try? JSONEncoder().encode(favorites) {
-            UserDefaults.standard.set(data, forKey: favoritesKey)
-        }
+        SecureCryptoBox.saveEncrypted(favorites, forKey: favoritesKey)
     }
 
     private func saveHistory() {
-        if let data = try? JSONEncoder().encode(history) {
-            UserDefaults.standard.set(data, forKey: historyKey)
-        }
+        debouncedHistorySaveTask?.cancel()
+        debouncedHistorySaveTask = nil
+        SecureCryptoBox.saveEncrypted(history, forKey: historyKey)
     }
 
     private func saveCollections() {
-        if let data = try? JSONEncoder().encode(vaultCollections) {
-            UserDefaults.standard.set(data, forKey: collectionsKey)
-        }
+        SecureCryptoBox.saveEncrypted(vaultCollections, forKey: collectionsKey)
     }
 }

@@ -53,29 +53,77 @@ struct StartPageView: View {
             VStack(alignment: .leading, spacing: metrics.isCompact ? 24 : 30) {
                 HStack(alignment: .center) {
                     Text(settings.effectiveDisguiseLabel)
-                        .font(.system(size: metrics.titleFontSize, weight: .bold))
+                        .font(ThemePalette.uiFont(metrics.titleFontSize, weight: .bold))
                         .foregroundStyle(ThemePalette.primaryText(highContrast: settings.highContrastText))
                         .tracking(-0.6)
 
                     Spacer()
 
-                    Button {
-                        Haptics.light(); store.showSettings = true
-                    } label: {
-                        ZStack {
-                            LiquidGlassBackground(shape: Circle(), tintOpacity: settings.glassOpacity * 0.85, interactive: true, specularStrength: 0.9)
-                            Image(systemName: "gearshape")
-                                .font(.system(size: 18, weight: .medium))
-                                .foregroundStyle(ThemePalette.primaryText(highContrast: true).opacity(0.9))
+                    HStack(spacing: 10) {
+                        // One-tap iOS Tor On/Off button (long-press opens Tor Control panel)
+                        Button {
+                            Haptics.medium()
+                            tor.toggleConnection()
+                        } label: {
+                            ZStack {
+                                Circle()
+                                    .fill(tor.phase.isConnected
+                                          ? Color(hex: "30B866")
+                                          : (isLight ? Color.white.opacity(0.78) : Color(hex: "1C1C20").opacity(0.88)))
+                                    .overlay(
+                                        Circle().strokeBorder(
+                                            tor.phase.isConnected
+                                                ? Color(hex: "30B866")
+                                                : (isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.14)),
+                                            lineWidth: 0.75
+                                        )
+                                    )
+                                if case .connecting(let progress, _) = tor.phase {
+                                    Circle()
+                                        .trim(from: 0, to: CGFloat(max(0.1, Double(progress) / 100.0)))
+                                        .stroke(Color(hex: "FF9500"), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                                        .rotationEffect(.degrees(-90))
+                                        .padding(2)
+                                        .animation(.easeOut(duration: 0.3), value: progress)
+                                }
+                                Image(systemName: "power")
+                                    .font(.system(size: 17, weight: .semibold))
+                                    .foregroundStyle(
+                                        tor.phase.isConnected
+                                            ? Color.white
+                                            : (tor.phase.isConnecting ? Color(hex: "FF9500") : ThemePalette.primaryText(highContrast: true).opacity(0.88))
+                                    )
+                            }
+                            .frame(width: 40, height: 40)
                         }
-                        .frame(width: 40, height: 40)
-                    }
-                    .buttonStyle(LiquidPressStyle())
-                    .contextMenu {
-                        Button(L10n.t("Управление Tor", "Tor Control"), systemImage: "shield.lefthalf.filled") { onOpenTorSheet() }
-                        Button(L10n.t("Новая цепочка", "New Circuit"), systemImage: "arrow.triangle.2.circlepath") { tor.requestNewCircuit() }
-                        Button(L10n.t("Оффлайн-архив", "Offline Archive"), systemImage: "tray.full") { store.showOfflineArchive = true }
-                        Button(L10n.t("Мосты и пинг", "Bridges & Ping"), systemImage: "antenna.radiowaves.left.and.right") { store.showBridgesSheet = true }
+                        .buttonStyle(LiquidPressStyle())
+                        .accessibilityLabel(tor.phase.isConnected ? L10n.t("Выключить Tor", "Disconnect Tor") : L10n.t("Включить Tor", "Connect Tor"))
+                        .contextMenu {
+                            Button(L10n.t("Управление Tor (Авто / Мосты)", "Tor Control (Auto / Bridges)"), systemImage: "slider.horizontal.3") { onOpenTorSheet() }
+                            Button(L10n.t("Мосты и пинг", "Bridges & Ping"), systemImage: "antenna.radiowaves.left.and.right") { store.showBridgesSheet = true }
+                            if tor.phase.isConnected {
+                                Button(L10n.t("Новая цепочка", "New Circuit"), systemImage: "arrow.triangle.2.circlepath") { tor.requestNewCircuit() }
+                            }
+                        }
+
+                        Button {
+                            Haptics.light(); store.showSettings = true
+                        } label: {
+                            ZStack {
+                                LiquidGlassBackground(shape: Circle(), tintOpacity: settings.glassOpacity * 0.85, interactive: true, specularStrength: 0.9)
+                                Image(systemName: "gearshape")
+                                    .font(.system(size: 18, weight: .medium))
+                                    .foregroundStyle(ThemePalette.primaryText(highContrast: true).opacity(0.9))
+                            }
+                            .frame(width: 40, height: 40)
+                        }
+                        .buttonStyle(LiquidPressStyle())
+                        .contextMenu {
+                            Button(L10n.t("Управление Tor", "Tor Control"), systemImage: "shield.lefthalf.filled") { onOpenTorSheet() }
+                            Button(L10n.t("Новая цепочка", "New Circuit"), systemImage: "arrow.triangle.2.circlepath") { tor.requestNewCircuit() }
+                            Button(L10n.t("Оффлайн-архив", "Offline Archive"), systemImage: "tray.full") { store.showOfflineArchive = true }
+                            Button(L10n.t("Мосты и пинг", "Bridges & Ping"), systemImage: "antenna.radiowaves.left.and.right") { store.showBridgesSheet = true }
+                        }
                     }
                 }
                 .padding(.top, metrics.isCompact ? 10 : 18)
@@ -90,7 +138,7 @@ struct StartPageView: View {
                     Button { Haptics.selection(); store.showBookmarksSheet = true } label: {
                         HStack(spacing: 5) {
                             Text(L10n.t("Избранное", "Favorites"))
-                                .font(.system(size: 20, weight: .bold))
+                                .font(ThemePalette.uiFont(20, weight: .bold))
                                 .foregroundStyle(ThemePalette.primaryText(highContrast: settings.highContrastText))
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 13.5, weight: .bold))
@@ -109,7 +157,7 @@ struct StartPageView: View {
                                 VStack(spacing: 8) {
                                     FavoriteBrandIcon(item: fav, size: metrics.favoriteIconSize)
                                     Text(fav.title)
-                                        .font(.system(size: metrics.isCompact ? 11.5 : 12.2, weight: .medium))
+                                        .font(ThemePalette.uiFont(metrics.isCompact ? 11.5 : 12.2, weight: .medium))
                                         .foregroundStyle(ThemePalette.primaryText(highContrast: settings.highContrastText).opacity(0.92))
                                         .lineLimit(1)
                                 }
@@ -122,7 +170,7 @@ struct StartPageView: View {
                             .contextMenu {
                                 Button(L10n.t("Открыть", "Open"), systemImage: "safari") { store.openInput(fav.urlString) }
                                 Button(L10n.t("В новой вкладке", "New Tab"), systemImage: "plus.square.on.square") { store.openInput(fav.urlString, inNewTab: true) }
-                                Button(L10n.t("В папку «\(settings.effectiveVaultName)»", "Send to «\(settings.effectiveVaultName)»"), systemImage: "lock.fill") {
+                                Button(L10n.t("В приватную папку", "Send to Private Folder"), systemImage: "lock.fill") {
                                     if let url = fav.url { store.moveTabToVault(url, title: fav.title) }
                                 }
                                 Divider()
@@ -136,12 +184,17 @@ struct StartPageView: View {
                         } label: {
                             VStack(spacing: 8) {
                                 ZStack {
-                                    LiquidGlassBackground(shape: RoundedRectangle(cornerRadius: metrics.favoriteIconSize * 0.245, style: .continuous), tintOpacity: settings.glassOpacity * 0.72, interactive: true, specularStrength: 0.75)
-                                    Image(systemName: "plus").font(.system(size: metrics.favoriteIconSize * 0.36, weight: .light)).foregroundStyle(ThemePalette.primaryText(highContrast: true).opacity(0.88))
+                                    RoundedRectangle(cornerRadius: metrics.favoriteIconSize * 0.23, style: .continuous)
+                                        .fill(settings.themeMode == .light ? Color(hex: "E8E8ED") : (settings.themeMode == .dark ? Color(hex: "1E1E24") : Color(hex: "111113")))
+                                    RoundedRectangle(cornerRadius: metrics.favoriteIconSize * 0.23, style: .continuous)
+                                        .strokeBorder(isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.10), lineWidth: 0.6)
+                                    Image(systemName: "plus")
+                                        .font(.system(size: metrics.favoriteIconSize * 0.34, weight: .regular))
+                                        .foregroundStyle(isLight ? Color(hex: "3A3A3C") : (settings.themeMode == .dark ? Color(hex: "AEAEB2") : Color(hex: "8E8E93")))
                                 }
                                 .frame(width: metrics.favoriteIconSize, height: metrics.favoriteIconSize)
                                 Text(L10n.t("Добавить", "Add"))
-                                    .font(.system(size: metrics.isCompact ? 11.5 : 12.2, weight: .medium))
+                                    .font(ThemePalette.uiFont(metrics.isCompact ? 11.5 : 12.2, weight: .medium))
                                     .foregroundStyle(ThemePalette.primaryText(highContrast: settings.highContrastText).opacity(0.86))
                             }
                             .frame(maxWidth: .infinity)
@@ -156,7 +209,7 @@ struct StartPageView: View {
                         Button { Haptics.medium(); onOpenTorSheet() } label: {
                             HStack(spacing: 5) {
                                 Text(L10n.t("Отчёт Tor", "Tor Report"))
-                                    .font(.system(size: 20, weight: .bold))
+                                    .font(ThemePalette.uiFont(20, weight: .bold))
                                     .foregroundStyle(ThemePalette.primaryText(highContrast: settings.highContrastText))
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 13.5, weight: .bold))
@@ -173,11 +226,11 @@ struct StartPageView: View {
                                     .frame(width: 38, height: 38)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(reportPrimaryText)
-                                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                                        .font(ThemePalette.uiFont(18, weight: .bold, design: .rounded))
                                         .foregroundStyle(ThemePalette.primaryText(highContrast: settings.highContrastText))
                                         .contentTransition(.numericText())
                                     Text(reportSubtitleText)
-                                        .font(.system(size: 12.5, weight: .medium))
+                                        .font(ThemePalette.uiFont(12.5, weight: .medium))
                                         .foregroundStyle(ThemePalette.secondaryText(highContrast: settings.highContrastText))
                                         .lineLimit(1)
                                 }

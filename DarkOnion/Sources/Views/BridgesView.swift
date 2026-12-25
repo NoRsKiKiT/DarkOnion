@@ -32,7 +32,7 @@ struct BridgesView: View {
                         actionButton(
                             title: bridgeStore.isUpdating ? "Обновление…" : "Обновить РФ",
                             symbol: "arrow.triangle.2.circlepath.circle.fill",
-                            colors: [Color(hex: "3B82F6"), Color(hex: "1D4ED8")],
+                            colors: [Color(hex: "0A84FF")],
                             disabled: bridgeStore.isUpdating
                         ) {
                             Task { await bridgeStore.updateFromNetwork() }
@@ -40,7 +40,7 @@ struct BridgesView: View {
                         actionButton(
                             title: bridgeStore.isTesting ? "Тест…" : "Пинг и лучший",
                             symbol: "speedometer",
-                            colors: [Color(hex: "10B981"), Color(hex: "047857")],
+                            colors: [Color(hex: "30B866")],
                             disabled: bridgeStore.isTesting
                         ) {
                             Task {
@@ -72,12 +72,12 @@ struct BridgesView: View {
                                     selectedFilter = transport
                                 } label: {
                                     Text(transport.title)
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(active ? .black : .white.opacity(0.85))
+                                        .font(ThemePalette.uiFont(13, weight: .semibold))
+                                        .foregroundStyle(active ? (settings.themeMode == .light ? .white : .black) : ThemePalette.primaryText(highContrast: true).opacity(0.85))
                                         .padding(.horizontal, 14)
                                         .padding(.vertical, 7)
                                         .background(
-                                            Capsule().fill(active ? Color.white : ThemePalette.surface(pureOLED: settings.pureOLEDBlack))
+                                            Capsule().fill(active ? (settings.themeMode == .light ? Color.black : Color.white) : ThemePalette.surface(mode: settings.themeMode))
                                         )
                                 }
                                 .buttonStyle(LiquidPressStyle())
@@ -98,8 +98,8 @@ struct BridgesView: View {
                                 TelegramSquircleIcon(symbol: "link", colors: [Color(hex: "8B5CF6"), Color(hex: "5B21B6")], size: 28)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Свой URL автообновления")
-                                        .font(.system(size: 15, weight: .medium))
-                                        .foregroundStyle(.white)
+                                        .font(ThemePalette.uiFont(15, weight: .medium))
+                                        .foregroundStyle(ThemePalette.primaryText(highContrast: true))
                                     Text(settings.bridgeFeedURL.isEmpty ? "GitLab РФ + GitHub + Tor Moat" : settings.bridgeFeedURL)
                                         .font(.system(size: 11.5))
                                         .foregroundStyle(ThemePalette.secondaryText(highContrast: true))
@@ -108,16 +108,16 @@ struct BridgesView: View {
                                 Spacer()
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.35))
+                                    .foregroundStyle(ThemePalette.secondaryText(highContrast: true))
                             }
                         }
-                        .listRowBackground(ThemePalette.surface(pureOLED: settings.pureOLEDBlack))
+                        .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
                     }
 
                     Section("\(filteredBridges.count) мостов • \(bridgeStore.lastSourceName)") {
                         ForEach(filteredBridges) { bridge in
                             bridgeRow(bridge)
-                                .listRowBackground(ThemePalette.surface(pureOLED: settings.pureOLEDBlack))
+                                .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
                                 .swipeActions(edge: .trailing) {
                                     Button("Удалить", role: .destructive) {
                                         bridgeStore.delete(bridge: bridge)
@@ -140,7 +140,7 @@ struct BridgesView: View {
                 .listStyle(.insetGrouped)
                 .scrollContentBackground(.hidden)
             }
-            .background(ThemePalette.background(pureOLED: settings.pureOLEDBlack).ignoresSafeArea())
+            .background(ThemePalette.background(mode: settings.themeMode).ignoresSafeArea())
             .navigationTitle("Мосты и пинг")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -164,13 +164,13 @@ struct BridgesView: View {
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
-                            .foregroundStyle(.white)
+                            .foregroundStyle(ThemePalette.primaryText(highContrast: true))
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Готово") { dismiss() }
                         .fontWeight(.semibold)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(ThemePalette.primaryText(highContrast: true))
                 }
             }
             .sheet(isPresented: $showAddSheet) {
@@ -183,7 +183,7 @@ struct BridgesView: View {
                 ShareSheet(items: [bridgeStore.exportText()])
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(ThemePalette.colorScheme)
     }
 
     private func bridgeRow(_ bridge: TorBridge) -> some View {
@@ -193,16 +193,16 @@ struct BridgesView: View {
             HStack(spacing: 12) {
                 Image(systemName: bridge.isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 20))
-                    .foregroundStyle(bridge.isSelected ? ThemePalette.online : .white.opacity(0.28))
+                    .foregroundStyle(bridge.isSelected ? ThemePalette.online : ThemePalette.secondaryText(highContrast: true).opacity(0.45))
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(bridge.transport.title)
                             .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(ThemePalette.primaryText(highContrast: true))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Capsule().fill(transportColor(bridge.transport).opacity(0.32)))
+                            .background(Capsule().fill(transportColor(bridge.transport).opacity(0.26)))
                         if bridge.isCustom {
                             Text("МОЙ")
                                 .font(.system(size: 10, weight: .bold))
@@ -213,11 +213,11 @@ struct BridgesView: View {
                         }
                         Text(bridge.shortFingerprint)
                             .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.55))
+                            .foregroundStyle(ThemePalette.secondaryText(highContrast: true))
                     }
                     Text(bridge.displayAddress)
                         .font(.system(size: 14, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(ThemePalette.primaryText(highContrast: true))
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -288,14 +288,14 @@ struct BridgesView: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Вставьте одну или несколько строк obfs4 / webtunnel / snowflake:")
-                    .font(.system(size: 13.5))
+                    .font(ThemePalette.uiFont(13.5))
                     .foregroundStyle(ThemePalette.secondaryText(highContrast: true))
                 TextEditor(text: $pasteInput)
                     .font(.system(size: 13, design: .monospaced))
                     .scrollContentBackground(.hidden)
                     .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(ThemePalette.surface(pureOLED: settings.pureOLEDBlack)))
-                    .foregroundStyle(.white)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(ThemePalette.surface(mode: settings.themeMode)))
+                    .foregroundStyle(ThemePalette.primaryText(highContrast: true))
                 Button {
                     if let clip = UIPasteboard.general.string {
                         pasteInput = clip
@@ -303,18 +303,18 @@ struct BridgesView: View {
                     }
                 } label: {
                     Label("Вставить из буфера", systemImage: "doc.on.clipboard")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.9))
+                        .font(ThemePalette.uiFont(14, weight: .medium))
+                        .foregroundStyle(ThemePalette.primaryText(highContrast: true).opacity(0.9))
                 }
                 Spacer()
             }
             .padding(16)
-            .background(ThemePalette.background(pureOLED: settings.pureOLEDBlack).ignoresSafeArea())
+            .background(ThemePalette.background(mode: settings.themeMode).ignoresSafeArea())
             .navigationTitle("Свои мосты")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Отмена") { showAddSheet = false }.foregroundStyle(.white.opacity(0.8))
+                    Button("Отмена") { showAddSheet = false }.foregroundStyle(ThemePalette.primaryText(highContrast: true).opacity(0.8))
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Добавить") {
@@ -329,31 +329,31 @@ struct BridgesView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(ThemePalette.colorScheme)
     }
 
     private var customFeedSheet: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Укажите прямую ссылку на raw TXT со строками мостов Tor. Оставьте пустым, чтобы использовать GitLab РФ + GitHub + Tor Moat.")
-                    .font(.system(size: 13.5))
+                    .font(ThemePalette.uiFont(13.5))
                     .foregroundStyle(ThemePalette.secondaryText(highContrast: true))
                 TextField("https://example.com/bridges.txt", text: $customFeedDraft)
                     .keyboardType(.URL)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .padding(12)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(ThemePalette.surface(pureOLED: settings.pureOLEDBlack)))
-                    .foregroundStyle(.white)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(ThemePalette.surface(mode: settings.themeMode)))
+                    .foregroundStyle(ThemePalette.primaryText(highContrast: true))
                 Spacer()
             }
             .padding(16)
-            .background(ThemePalette.background(pureOLED: settings.pureOLEDBlack).ignoresSafeArea())
+            .background(ThemePalette.background(mode: settings.themeMode).ignoresSafeArea())
             .navigationTitle("Источник мостов")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Отмена") { showFeedURLSheet = false }.foregroundStyle(.white.opacity(0.8))
+                    Button("Отмена") { showFeedURLSheet = false }.foregroundStyle(ThemePalette.primaryText(highContrast: true).opacity(0.8))
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Сохранить") {
@@ -362,10 +362,10 @@ struct BridgesView: View {
                         Task { await bridgeStore.updateFromNetwork() }
                     }
                     .fontWeight(.semibold)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(ThemePalette.primaryText(highContrast: true))
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(ThemePalette.colorScheme)
     }
 }

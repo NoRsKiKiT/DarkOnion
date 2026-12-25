@@ -42,6 +42,14 @@ jobs:
           curl -fsSL --retry 3 "https://gitlab.torproject.org/tpo/core/tor/-/raw/main/src/config/geoip6" -o DarkOnion/Resources/geoip6 || echo "geoip6 fetch skipped"
           ls -lh DarkOnion/Resources/geoip* 2>/dev/null || true
 
+      - name: Stamp build commit & date into Info.plist
+        run: |
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          BUILD_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          /usr/libexec/PlistBuddy -c "Set :DarkOnionBuildCommit $SHORT_SHA" DarkOnion/Resources/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :DarkOnionBuildDate $BUILD_DATE" DarkOnion/Resources/Info.plist
+          echo "Stamped V 1.0 build $SHORT_SHA ($BUILD_DATE)"
+
       - name: Generate Xcode project
         run: |
           xcodegen generate
@@ -100,8 +108,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="latest"
+          SHORT_SHA="${GITHUB_SHA:0:7}"
           gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
           gh release create "$TAG" build/DarkOnion.ipa \
-            --title "DarkOnion v1.1.0 iOS (Sideloadly IPA)" \
-            --notes "DarkOnion v1.1.0: AdBlock Premium + анти-редирект, блокировщик cookie-баннеров, переводчик текста на фото (Vision OCR), спидтест Tor, авто-переключение мостов с памятью Wi-Fi/LTE, выбор страны выхода, оффлайн-архив (.webarchive и фото), видео HUD (±10с, скорость, PiP, яркость, замок), мульти-теги в porno, маскировка (Калькулятор/Заметки), жест паники, светлая/тёмная/OLED темы, обои из Фото + параллакс, RU/EN и Widget + Dynamic Island." \
+            --title "DarkOnion V 1.0 iOS (Sideloadly IPA)" \
+            --notes "DarkOnion V 1.0: Приветствие и быстрая настройка при запуске, Safari-группы вкладок (Обычные / Инкогнито / porno за Face ID с тегами и Drag & Drop), AdBlock Premium + анти-редирект, блокировщик cookie-баннеров, перевод текста на фото (Vision OCR), спидтест Tor, авто-переключение мостов РФ с памятью Wi-Fi/LTE, выбор страны выхода, оффлайн-архив, авто-открытие Video HUD, универсальная загрузка видео, 3 темы (Светлая/Тёмная/OLED), 7 обоев + Фото, минималистичные иконки iOS, проверка обновлений GitHub, настройка толщины и масштаба шрифта UI, маскировка, жест паники, RU/EN, Widget и Dynamic Island. <!-- build-commit:${SHORT_SHA} -->" \
             --latest

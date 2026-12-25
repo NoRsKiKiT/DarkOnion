@@ -8,210 +8,231 @@ struct TorControlSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var showLogs = false
-    @State private var showCustomSocksEditor = false
     @State private var isRotatingCircuit = false
 
-    private var orbColor: Color {
+    private var bg: Color { ThemePalette.background(mode: settings.themeMode) }
+    private var cardBg: Color { ThemePalette.surface(mode: settings.themeMode) }
+    private var textPrimary: Color { ThemePalette.primaryText(highContrast: settings.highContrastText) }
+    private var textSecondary: Color { ThemePalette.secondaryText(highContrast: settings.highContrastText) }
+    private var isLight: Bool { settings.themeMode == .light }
+
+    private var powerAccent: Color {
         switch tor.phase {
-        case .connected: return ThemePalette.online
-        case .connecting: return ThemePalette.warning
-        case .error: return ThemePalette.danger
-        case .disconnected: return settings.accentPalette.color
+        case .connected: return Color(hex: "30B866")
+        case .connecting: return Color(hex: "FF9500")
+        case .error: return Color(hex: "E5484D")
+        case .disconnected: return isLight ? Color(hex: "E5E5EA") : Color(hex: "2C2C2E")
         }
+    }
+
+    private var currentCountryLabel: String {
+        if let opt = TorCountryOption.presets.first(where: { $0.code == settings.exitCountryCode.lowercased() }) {
+            return opt.code.isEmpty ? L10n.t("Авто", "Auto") : "\(opt.flag) \(opt.code.uppercased())"
+        }
+        return settings.exitCountryCode.isEmpty ? L10n.t("Авто", "Auto") : settings.exitCountryCode.uppercased()
     }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 18) {
-                    // Big interactive Tor Power Orb + Progress Ring
-                    powerOrbSection
+            List {
+                // Hero iOS Power Control Card
+                Section {
+                    heroPowerCard
+                        .listRowBackground(cardBg)
+                }
 
-                    // Live VPN Detected Smart Banner
-                    if tor.isExternalVPNActive {
-                        HStack(spacing: 12) {
-                            TelegramSquircleIcon(symbol: "checkmark.shield.fill", colors: [Color(hex: "34D399"), Color(hex: "059669")], size: 30)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Внешний VPN обнаружен")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                Text("Режим «Авто» использует быстрый прямой Tor поверх вашего VPN.")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(ThemePalette.secondaryText(highContrast: settings.highContrastText))
-                            }
-                            Spacer()
-                        }
-                        .padding(14)
-                        .background(cardBackground)
-                    }
-
-                    // Mode Switcher
+                // Mode Switcher (Auto / Custom Bridges / VPN / SOCKS5) + Bridges Shortcut
+                Section(L10n.t("РЕЖИМ И МОСТЫ", "MODE & BRIDGES")) {
                     VStack(alignment: .leading, spacing: 10) {
-                        sectionHeader("РЕЖИМ ПОДКЛЮЧЕНИЯ")
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                        Picker(L10n.t("Режим", "Mode"), selection: $settings.torMode) {
                             ForEach(TorMode.allCases) { mode in
-                                let active = settings.torMode == mode
-                                Button {
-                                    Haptics.selection()
-                                    settings.torMode = mode
-                                    if mode == .customSocks5 {
-                                        showCustomSocksEditor = true
-                                    } else if tor.phase.isConnected || tor.phase.isConnecting {
-                                        tor.connect()
-                                    }
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        Image(systemName: mode.systemImage)
-                                            .font(.system(size: 15, weight: .semibold))
-                                            .foregroundStyle(active ? .black : .white.opacity(0.85))
-                                        Text(mode.shortLabel)
-                                            .font(.system(size: 14, weight: .semibold))
-                                            .foregroundStyle(active ? .black : .white)
-                                        Spacer(minLength: 0)
-                                    }
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 12)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                            .fill(active ? Color.white : ThemePalette.surface(pureOLED: settings.pureOLEDBlack))
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                                    .strokeBorder(active ? Color.white : ThemePalette.hairline(), lineWidth: 0.8)
-                                            )
-                                    )
-                                }
-                                .buttonStyle(LiquidPressStyle())
+                                Text(mode.shortLabel).tag(mode)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .onChange(of: settings.torMode) { _, newMode in
+                            Haptics.selection()
+                            if newMode != .customSocks5 && (tor.phase.isConnected || tor.phase.isConnecting) {
+                                tor.connect()
                             }
                         }
 
                         Text(settings.torMode.description)
-                            .font(.system(size: 12))
-                            .foregroundStyle(ThemePalette.secondaryText(highContrast: settings.highContrastText))
-                            .padding(.horizontal, 4)
+                            .font(ThemePalette.uiFont(12))
+                            .foregroundStyle(textSecondary)
                     }
+                    .padding(.vertical, 4)
+                    .listRowBackground(cardBg)
 
-                    // Custom SOCKS5 Editor when selected
-                    if settings.torMode == .customSocks5 {
-                        customSocksCard
+                    Button {
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
+                            browser.showBridgesSheet = true
+                        }
+                    } label: {
+                        HStack(spacing: 12) {
+                            TelegramSquircleIcon(symbol: "antenna.radiowaves.left.and.right", colors: [Color(hex: "0A84FF")], size: 28)
+                            VStack(alignment: .leading, spacing: 1.5) {
+                                Text(settings.torMode == .bridges
+                                     ? L10n.t("Свои мосты и пинг", "Custom Bridges & Ping")
+                                     : L10n.t("Мосты РФ (авто-обновление)", "RU Bridges (Auto-update)"))
+                                    .font(ThemePalette.uiFont(15, weight: .regular))
+                                    .foregroundStyle(textPrimary)
+                                Text(bridgeStore.selectedBridges().isEmpty
+                                     ? L10n.t("Автоматический выбор лучшего", "Auto-pick fastest bridge")
+                                     : L10n.t("Выбрано: \(bridgeStore.selectedBridges().count) из \(bridgeStore.bridges.count)", "Selected: \(bridgeStore.selectedBridges().count) of \(bridgeStore.bridges.count)"))
+                                    .font(ThemePalette.uiFont(11.5))
+                                    .foregroundStyle(textSecondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(.secondary.opacity(0.55))
+                        }
                     }
+                    .listRowBackground(cardBg)
 
-                    // Quick Actions Row (New Circuit + Bridges + Speed Test)
-                    HStack(spacing: 8) {
-                        actionPill(
-                            title: isRotatingCircuit ? "…" : L10n.t("Цепочка", "Circuit"),
+                    if tor.isExternalVPNActive {
+                        HStack(spacing: 12) {
+                            TelegramSquircleIcon(symbol: "checkmark.shield.fill", colors: [Color(hex: "30B866")], size: 28)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(L10n.t("Внешний VPN активен", "External VPN Active"))
+                                    .font(ThemePalette.uiFont(14.5, weight: .medium))
+                                    .foregroundStyle(textPrimary)
+                                Text(L10n.t("Tor работает поверх вашего VPN", "Tor routes over your VPN"))
+                                    .font(ThemePalette.uiFont(11.5))
+                                    .foregroundStyle(textSecondary)
+                            }
+                            Spacer()
+                        }
+                        .listRowBackground(cardBg)
+                    }
+                }
+
+                if settings.torMode == .customSocks5 {
+                    Section(L10n.t("СВОЙ SOCKS5", "CUSTOM SOCKS5")) {
+                        customSocksFields
+                            .listRowBackground(cardBg)
+                    }
+                }
+
+                // 2x2 iOS Control Center Quick Grid
+                Section {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                        controlTile(
+                            title: L10n.t("Новая цепочка", "New Circuit"),
+                            subtitle: isRotatingCircuit ? L10n.t("Обновление…", "Rotating…") : L10n.t("Сменить IP", "Rotate IP"),
                             symbol: "arrow.triangle.2.circlepath",
-                            tint: Color(hex: "60A5FA")
+                            tint: Color(hex: "0A84FF"),
+                            isActive: isRotatingCircuit
                         ) {
                             isRotatingCircuit = true
+                            Haptics.light()
                             tor.requestNewCircuit { _ in isRotatingCircuit = false }
                         }
-                        actionPill(
-                            title: tor.isSpeedTesting ? "Тест…" : L10n.t("Скорость", "Speed"),
-                            symbol: "gauge.with.needle.fill",
-                            tint: Color(hex: "FBBF24")
+
+                        controlTile(
+                            title: L10n.t("Спидтест", "Speed Test"),
+                            subtitle: tor.isSpeedTesting
+                                ? L10n.t("Замер…", "Testing…")
+                                : (tor.lastSpeedTest?.formattedSpeed ?? L10n.t("Проверить", "Measure")),
+                            symbol: "speedometer",
+                            tint: Color(hex: "FF9500"),
+                            isActive: tor.isSpeedTesting
                         ) {
+                            Haptics.light()
                             Task { await tor.runSpeedTest() }
                         }
-                        actionPill(
-                            title: L10n.t("Мосты", "Bridges"),
-                            symbol: "antenna.radiowaves.left.and.right",
-                            tint: Color(hex: "34D399")
-                        ) {
-                            dismiss()
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                                browser.showBridgesSheet = true
-                            }
-                        }
-                    }
 
-                    if let speed = tor.lastSpeedTest {
-                        HStack {
-                            Label("Скорость Tor: \(speed.formattedSpeed)", systemImage: "speedometer")
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(ThemePalette.online)
-                            Spacer()
-                            Text("TTFB ~\(speed.ttfbMs) мс")
-                                .font(.system(size: 12, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(cardBackground)
-                    }
-
-                    // Exit Country Picker (Auto or Manual Flags)
-                    VStack(alignment: .leading, spacing: 8) {
-                        sectionHeader(L10n.t("СТРАНА ВЫХОДА • \(tor.currentNetworkKind.title.uppercased())", "EXIT COUNTRY • \(tor.currentNetworkKind.title.uppercased())"))
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(TorCountryOption.presets) { opt in
-                                    let active = settings.exitCountryCode.lowercased() == opt.code
-                                    Button {
-                                        Haptics.selection()
-                                        settings.exitCountryCode = opt.code
-                                        if tor.phase.isConnected { tor.connect() }
-                                    } label: {
-                                        HStack(spacing: 5) {
-                                            Text(opt.flag)
-                                            Text(opt.code.isEmpty ? L10n.t("Авто", "Auto") : opt.code.uppercased())
-                                                .font(.system(size: 12.5, weight: .semibold))
+                        Menu {
+                            ForEach(TorCountryOption.presets) { opt in
+                                Button {
+                                    Haptics.selection()
+                                    settings.exitCountryCode = opt.code
+                                    if tor.phase.isConnected { tor.connect() }
+                                } label: {
+                                    HStack {
+                                        Text("\(opt.flag) \(opt.code.isEmpty ? L10n.t("Авто", "Auto") : opt.code.uppercased())")
+                                        if settings.exitCountryCode.lowercased() == opt.code {
+                                            Image(systemName: "checkmark")
                                         }
-                                        .foregroundStyle(active ? .black : .white)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 7)
-                                        .background(Capsule().fill(active ? Color.white : ThemePalette.surface(pureOLED: settings.pureOLEDBlack)))
                                     }
-                                    .buttonStyle(LiquidPressStyle())
                                 }
                             }
+                        } label: {
+                            controlTileContent(
+                                title: L10n.t("Страна выхода", "Exit Country"),
+                                subtitle: currentCountryLabel,
+                                symbol: "globe",
+                                tint: Color(hex: "5E5CE6"),
+                                isActive: !settings.exitCountryCode.isEmpty
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        controlTile(
+                            title: "Kill-Switch",
+                            subtitle: settings.failClosedKillSwitch ? L10n.t("Строго Tor", "Fail-closed") : L10n.t("Выкл", "Off"),
+                            symbol: settings.failClosedKillSwitch ? "lock.shield.fill" : "shield.slash",
+                            tint: settings.failClosedKillSwitch ? Color(hex: "30B866") : Color(hex: "636366"),
+                            isActive: settings.failClosedKillSwitch
+                        ) {
+                            Haptics.selection()
+                            settings.failClosedKillSwitch.toggle()
                         }
                     }
+                    .padding(.vertical, 2)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
+                }
 
-                    // Active 3-Hop Circuit Inspector
-                    circuitCard
+                // Active Circuit & Protection Summary
+                Section(L10n.t("СОСТОЯНИЕ И ЗАЩИТА", "STATUS & SHIELD")) {
+                    circuitSectionContent
+                        .listRowBackground(cardBg)
+                    protectionSummaryRow
+                        .listRowBackground(cardBg)
+                }
 
-                    // Metrics + Sparkline
-                    metricsCard
-
-                    // Expandable Logs
+                // Collapsible Tor Core Log
+                Section {
                     DisclosureGroup(isExpanded: $showLogs) {
                         VStack(alignment: .leading, spacing: 4) {
                             if tor.logs.isEmpty {
-                                Text("Логи появятся после запуска Tor.")
-                                    .font(.system(size: 12, design: .monospaced))
-                                    .foregroundStyle(ThemePalette.secondaryText(highContrast: true))
+                                Text(L10n.t("Логи появятся после запуска Tor.", "Logs appear after Tor starts."))
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundStyle(textSecondary)
                             } else {
-                                ForEach(Array(tor.logs.suffix(25).enumerated()), id: \.offset) { _, line in
+                                ForEach(Array(tor.logs.suffix(20).enumerated()), id: \.offset) { _, line in
                                     Text(line)
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .foregroundStyle(.white.opacity(0.78))
+                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .foregroundStyle(textPrimary.opacity(0.82))
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                 }
                             }
                         }
-                        .padding(.top, 8)
+                        .padding(.top, 6)
                     } label: {
                         HStack(spacing: 10) {
-                            TelegramSquircleIcon(symbol: "terminal.fill", colors: [Color(hex: "4B5563"), Color(hex: "1F2937")], size: 28)
-                            Text("Журнал ядра Tor")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(.white)
+                            TelegramSquircleIcon(symbol: "terminal.fill", colors: [Color(hex: "48484A")], size: 28)
+                            Text(L10n.t("Журнал ядра Tor", "Tor Core Log"))
+                                .font(ThemePalette.uiFont(15))
+                                .foregroundStyle(textPrimary)
                             Spacer()
                             Text("\(tor.logs.count)")
-                                .font(.system(size: 12, weight: .medium, design: .monospaced))
-                                .foregroundStyle(ThemePalette.secondaryText(highContrast: true))
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundStyle(textSecondary)
                         }
                     }
-                    .tint(.white)
-                    .padding(14)
-                    .background(cardBackground)
+                    .tint(textPrimary)
+                    .listRowBackground(cardBg)
                 }
-                .padding(.horizontal, 18)
-                .padding(.bottom, 32)
-                .padding(.top, 8)
             }
-            .background(ThemePalette.background(pureOLED: settings.pureOLEDBlack).ignoresSafeArea())
-            .navigationTitle("Управление Tor")
+            .listStyle(.insetGrouped)
+            .listSectionSpacing(.compact)
+            .scrollContentBackground(.hidden)
+            .background(bg.ignoresSafeArea())
+            .navigationTitle(L10n.t("Управление Tor", "Tor Control"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -221,248 +242,203 @@ struct TorControlSheet: View {
                         Haptics.light()
                     } label: {
                         Image(systemName: "arrow.clockwise")
-                            .foregroundStyle(.white.opacity(0.85))
+                            .foregroundStyle(textPrimary.opacity(0.85))
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Готово") { dismiss() }
+                    Button(L10n.t("Готово", "Done")) { dismiss() }
                         .fontWeight(.semibold)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(textPrimary)
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(ThemePalette.colorScheme)
     }
 
-    private var powerOrbSection: some View {
-        VStack(spacing: 14) {
-            Button {
-                Haptics.medium()
-                tor.toggleConnection()
-            } label: {
-                ZStack {
-                    Circle()
-                        .fill(
-                            RadialGradient(
-                                colors: [orbColor.opacity(0.24), Color.clear],
-                                center: .center,
-                                startRadius: 10,
-                                endRadius: 88
-                            )
-                        )
-                        .frame(width: 158, height: 158)
-
-                    Circle()
-                        .stroke(Color.white.opacity(0.10), lineWidth: 5)
-                        .frame(width: 124, height: 124)
-
-                    if case .connecting(let progress, _) = tor.phase {
+    private var heroPowerCard: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 7) {
                         Circle()
-                            .trim(from: 0, to: CGFloat(max(0.05, Double(progress) / 100.0)))
-                            .stroke(orbColor, style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                            .frame(width: 124, height: 124)
-                            .animation(.easeOut(duration: 0.35), value: progress)
-                    } else if tor.phase.isConnected {
-                        Circle()
-                            .stroke(ThemePalette.online.opacity(0.85), lineWidth: 4.5)
-                            .frame(width: 124, height: 124)
+                            .fill(tor.phase.isConnected ? Color(hex: "30B866") : (tor.phase.isConnecting ? Color(hex: "FF9500") : (tor.phase.isError ? Color(hex: "E5484D") : textSecondary.opacity(0.5))))
+                            .frame(width: 8, height: 8)
+                        Text(tor.phase.statusText)
+                            .font(ThemePalette.uiFont(19, weight: .bold))
+                            .foregroundStyle(textPrimary)
                     }
-
-                    LiquidGlassBackground(shape: Circle(), tintOpacity: 0.65, interactive: true)
-                        .frame(width: 108, height: 108)
-
-                    VStack(spacing: 6) {
-                        OnionShieldGlyph(statusColor: orbColor, size: 32)
-                        Text(tor.phase.isConnected ? "Выкл" : (tor.phase.isConnecting ? "Стоп" : "Пуск"))
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(.white)
-                    }
+                    Text(tor.phase.isConnected
+                         ? "\(settings.torMode.shortLabel) • \(tor.currentLatencyMs > 0 ? "\(tor.currentLatencyMs) мс" : tor.activeTransportLabel) • \(tor.currentNetworkKind.title)"
+                         : tor.summaryLine)
+                        .font(ThemePalette.uiFont(13))
+                        .foregroundStyle(textSecondary)
+                        .lineLimit(1)
                 }
-            }
-            .buttonStyle(LiquidPressStyle())
+                Spacer(minLength: 8)
 
-            VStack(spacing: 4) {
-                Text(tor.phase.statusText)
-                    .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(.white)
-                Text(tor.summaryLine)
-                    .font(.system(size: 13.5))
-                    .foregroundStyle(ThemePalette.secondaryText(highContrast: settings.highContrastText))
-                    .multilineTextAlignment(.center)
-            }
-        }
-        .padding(.vertical, 8)
-    }
-
-    private var circuitCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("АКТИВНАЯ ЦЕПОЧКА")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(ThemePalette.secondaryText(highContrast: true))
-                Spacer()
-                if tor.socksPort > 0 {
-                    Text("SOCKS5 :\(tor.socksPort)")
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.55))
-                }
-            }
-
-            if tor.circuitHops.isEmpty {
-                HStack(spacing: 10) {
-                    Image(systemName: tor.phase.isConnected ? "network" : "lock.shield")
-                        .foregroundStyle(.white.opacity(0.5))
-                    Text(tor.phase.isConnected ? "Цепочка строится — нажмите ↻ выше." : "Включите Tor, чтобы увидеть 3 узла шифрования.")
-                        .font(.system(size: 13))
-                        .foregroundStyle(ThemePalette.secondaryText(highContrast: true))
-                }
-            } else {
-                ForEach(Array(tor.circuitHops.enumerated()), id: \.element.id) { idx, hop in
-                    HStack(spacing: 12) {
-                        Text(hop.flagEmoji)
-                            .font(.system(size: 20))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(hop.role): \(hop.nickname)")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(.white)
-                            Text("\(hop.countryName) • \(hop.ip)")
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(ThemePalette.secondaryText(highContrast: true))
-                        }
-                        Spacer()
-                        Circle()
-                            .fill(idx == 2 ? ThemePalette.online : Color.white.opacity(0.45))
-                            .frame(width: 7, height: 7)
-                    }
-                    if idx < tor.circuitHops.count - 1 {
-                        Divider().overlay(ThemePalette.hairline())
-                    }
-                }
-            }
-        }
-        .padding(16)
-        .background(cardBackground)
-    }
-
-    private var metricsCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("ПИНГ И ЗАЩИТА")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(ThemePalette.secondaryText(highContrast: true))
-                    Text(tor.currentLatencyMs > 0 ? "\(tor.currentLatencyMs) мс" : "— мс")
-                        .font(.system(size: 22, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
-                }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text("Блокировано")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(ThemePalette.secondaryText(highContrast: true))
-                    Text("\(settings.totalBlockedTrackers) трекеров")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(ThemePalette.online)
-                }
-            }
-
-            LatencySparkline(samples: tor.latencySamples, strokeColor: orbColor)
-                .frame(height: 44)
-
-            HStack {
-                Text("Активные мосты: \(bridgeStore.selectedBridges().count)")
-                    .font(.system(size: 12))
-                    .foregroundStyle(ThemePalette.secondaryText(highContrast: true))
-                Spacer()
-                Text("Kill-Switch: \(settings.failClosedKillSwitch ? "Вкл" : "Выкл")")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(settings.failClosedKillSwitch ? ThemePalette.online : ThemePalette.warning)
-            }
-        }
-        .padding(16)
-        .background(cardBackground)
-    }
-
-    private var customSocksCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionHeader("НАСТРОЙКИ СВОЕГО SOCKS5")
-            VStack(spacing: 10) {
-                HStack(spacing: 10) {
-                    TextField("127.0.0.1", text: $settings.customSocksHost)
-                        .keyboardType(.URL)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .padding(10)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.06)))
-                        .foregroundStyle(.white)
-                    TextField("9050", text: $settings.customSocksPort)
-                        .keyboardType(.numberPad)
-                        .frame(width: 90)
-                        .padding(10)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.06)))
-                        .foregroundStyle(.white)
-                }
-                HStack(spacing: 10) {
-                    TextField("Логин (опц.)", text: $settings.customSocksUsername)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .padding(10)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.06)))
-                        .foregroundStyle(.white)
-                    SecureField("Пароль (опц.)", text: $settings.customSocksPassword)
-                        .padding(10)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.06)))
-                        .foregroundStyle(.white)
-                }
+                // Clean minimalist iOS Power Toggle Button
                 Button {
-                    tor.connect()
+                    Haptics.medium()
+                    tor.toggleConnection()
                 } label: {
-                    Text("Применить и проверить")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.black)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .background(RoundedRectangle(cornerRadius: 11).fill(Color.white))
+                    ZStack {
+                        Circle()
+                            .fill(powerAccent)
+                            .frame(width: 54, height: 54)
+                        if case .connecting(let progress, _) = tor.phase {
+                            Circle()
+                                .trim(from: 0, to: CGFloat(max(0.08, Double(progress) / 100.0)))
+                                .stroke(.white, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                                .frame(width: 46, height: 46)
+                                .animation(.easeOut(duration: 0.3), value: progress)
+                        }
+                        Image(systemName: "power")
+                            .font(.system(size: 22, weight: .semibold))
+                            .foregroundStyle((tor.phase == .disconnected && isLight) ? Color.black : Color.white)
+                    }
                 }
                 .buttonStyle(LiquidPressStyle())
+                .accessibilityLabel(tor.phase.isConnected ? L10n.t("Выключить Tor", "Disconnect Tor") : L10n.t("Подключить Tor", "Connect Tor"))
             }
-            .padding(14)
-            .background(cardBackground)
+
+            if case .connecting(let progress, let summary) = tor.phase {
+                VStack(alignment: .leading, spacing: 4) {
+                    ProgressView(value: Double(progress) / 100.0)
+                        .tint(Color(hex: "FF9500"))
+                    Text("\(progress)% • \(summary)")
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(textSecondary)
+                }
+            }
         }
+        .padding(.vertical, 6)
     }
 
-    private func actionPill(title: String, symbol: String, tint: Color, action: @escaping () -> Void) -> some View {
+    private func controlTile(title: String, subtitle: String, symbol: String, tint: Color, isActive: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: symbol)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(tint)
-                Text(title)
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .background(cardBackground)
+            controlTileContent(title: title, subtitle: subtitle, symbol: symbol, tint: tint, isActive: isActive)
         }
         .buttonStyle(LiquidPressStyle())
     }
 
-    private func sectionHeader(_ title: String) -> some View {
-        Text(title)
-            .font(.system(size: 11.5, weight: .semibold))
-            .foregroundStyle(ThemePalette.secondaryText(highContrast: true))
-            .padding(.horizontal, 4)
+    private func controlTileContent(title: String, subtitle: String, symbol: String, tint: Color, isActive: Bool) -> some View {
+        HStack(spacing: 11) {
+            TelegramSquircleIcon(symbol: symbol, colors: [tint], size: 32)
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text(title)
+                    .font(ThemePalette.uiFont(13.5, weight: .semibold))
+                    .foregroundStyle(textPrimary)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(ThemePalette.uiFont(11.5))
+                    .foregroundStyle(isActive ? tint : textSecondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(cardBg)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(isActive ? tint.opacity(0.35) : ThemePalette.hairline(), lineWidth: 0.7)
+                )
+        )
     }
 
-    private var cardBackground: some View {
-        RoundedRectangle(cornerRadius: 18, style: .continuous)
-            .fill(ThemePalette.surface(pureOLED: settings.pureOLEDBlack))
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(ThemePalette.hairline(), lineWidth: 0.7)
-            )
+    private var circuitSectionContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(L10n.t("Цепочка узлов", "Circuit Hops"))
+                    .font(ThemePalette.uiFont(14, weight: .semibold))
+                    .foregroundStyle(textPrimary)
+                Spacer()
+                if tor.socksPort > 0 {
+                    Text(":\(tor.socksPort)")
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(textSecondary)
+                }
+            }
+            if tor.circuitHops.isEmpty {
+                Text(tor.phase.isConnected
+                     ? L10n.t("Цепочка строится — нажмите ↻", "Building circuit — tap ↻")
+                     : L10n.t("Включите Tor, чтобы увидеть 3 узла шифрования", "Enable Tor to inspect 3 encrypted hops"))
+                    .font(ThemePalette.uiFont(12.5))
+                    .foregroundStyle(textSecondary)
+            } else {
+                ForEach(Array(tor.circuitHops.enumerated()), id: \.element.id) { idx, hop in
+                    HStack(spacing: 10) {
+                        Text(hop.flagEmoji).font(.system(size: 18))
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("\(hop.role): \(hop.nickname)")
+                                .font(ThemePalette.uiFont(13.5, weight: .medium))
+                                .foregroundStyle(textPrimary)
+                            Text("\(hop.countryName) • \(hop.ip)")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(textSecondary)
+                        }
+                        Spacer()
+                        Circle()
+                            .fill(idx == 2 ? Color(hex: "30B866") : textSecondary.opacity(0.45))
+                            .frame(width: 6, height: 6)
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 3)
+    }
+
+    private var protectionSummaryRow: some View {
+        let total = settings.totalBlockedTrackers + settings.totalBlockedRedirects
+        return HStack(spacing: 12) {
+            TelegramSquircleIcon(symbol: "hand.raised.fill", colors: [Color(hex: "E5484D")], size: 28)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("AdBlock • \(settings.adBlockMode.title)")
+                    .font(ThemePalette.uiFont(14.5, weight: .medium))
+                    .foregroundStyle(textPrimary)
+                Text("Cookies: \(settings.cookieBannerMode.title)")
+                    .font(ThemePalette.uiFont(11.5))
+                    .foregroundStyle(textSecondary)
+            }
+            Spacer()
+            Text("\(total)")
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .foregroundStyle(Color(hex: "30B866"))
+        }
+    }
+
+    private var customSocksFields: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                TextField("127.0.0.1", text: $settings.customSocksHost)
+                    .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
+                Divider()
+                TextField("9050", text: $settings.customSocksPort)
+                    .keyboardType(.numberPad).frame(width: 72)
+            }
+            Divider()
+            HStack(spacing: 10) {
+                TextField(L10n.t("Логин (опц.)", "User (opt.)"), text: $settings.customSocksUsername)
+                    .autocorrectionDisabled().textInputAutocapitalization(.never)
+                Divider()
+                SecureField(L10n.t("Пароль (Keychain)", "Password (Keychain)"), text: $settings.customSocksPassword)
+            }
+            Button {
+                Haptics.medium()
+                tor.connect()
+            } label: {
+                Text(L10n.t("Применить и подключить", "Apply & Connect"))
+                    .font(ThemePalette.uiFont(14.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(hex: "0A84FF")))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.vertical, 4)
     }
 }

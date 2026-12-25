@@ -27,8 +27,11 @@ struct AddressEditorOverlay: View {
     }
 
     var body: some View {
-        ZStack {
-            Color.black.opacity(0.84)
+        let isLight = settings.themeMode == .light
+        let primary = ThemePalette.primaryText(highContrast: true)
+        let secondary = ThemePalette.secondaryText(highContrast: true)
+        return ZStack {
+            Color.black.opacity(isLight ? 0.35 : 0.80)
                 .ignoresSafeArea()
                 .onTapGesture {
                     withAnimation(Motion.snappy()) {
@@ -40,10 +43,10 @@ struct AddressEditorOverlay: View {
                 // Input field capsule
                 HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.white.opacity(0.55))
-                    TextField("Поиск или .onion", text: $store.addressInput)
-                        .foregroundStyle(.white)
-                        .font(.system(size: 16))
+                        .foregroundStyle(secondary)
+                    TextField(L10n.t("Поиск, Google или .onion", "Search, Google or .onion"), text: $store.addressInput)
+                        .foregroundStyle(primary)
+                        .font(ThemePalette.uiFont(16))
                         .keyboardType(.webSearch)
                         .submitLabel(.go)
                         .autocorrectionDisabled()
@@ -55,7 +58,7 @@ struct AddressEditorOverlay: View {
                     if !store.addressInput.isEmpty {
                         Button { store.addressInput = "" } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.white.opacity(0.45))
+                                .foregroundStyle(secondary)
                         }
                     }
                     Button {
@@ -63,23 +66,23 @@ struct AddressEditorOverlay: View {
                         store.showQRScanner = true
                     } label: {
                         Image(systemName: "qrcode.viewfinder")
-                            .foregroundStyle(.white.opacity(0.85))
+                            .foregroundStyle(primary.opacity(0.85))
                     }
                     Button {
                         store.isEditingAddress = false
                         onVoiceTap()
                     } label: {
                         Image(systemName: "mic")
-                            .foregroundStyle(.white.opacity(0.85))
+                            .foregroundStyle(primary.opacity(0.85))
                     }
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
                 .background {
-                    LiquidGlassBackground(shape: RoundedRectangle(cornerRadius: 18, style: .continuous), tintOpacity: 0.80, interactive: false)
+                    LiquidGlassBackground(shape: RoundedRectangle(cornerRadius: 18, style: .continuous), tintOpacity: max(0.75, settings.glassOpacity), interactive: false)
                 }
 
-                // Quick Tor Search Engine Chips
+                // Quick Search Engine Chips (including Google + Tor engines)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(SearchEngine.allCases) { engine in
@@ -97,12 +100,12 @@ struct AddressEditorOverlay: View {
                                         Circle().fill(ThemePalette.online).frame(width: 5, height: 5)
                                     }
                                     Text(engine.title)
-                                        .font(.system(size: 12.5, weight: .semibold))
-                                        .foregroundStyle(.white)
+                                        .font(ThemePalette.uiFont(12.5, weight: .semibold))
+                                        .foregroundStyle(primary)
                                 }
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 7)
-                                .background(Capsule().fill(ThemePalette.surfaceElevated(pureOLED: settings.pureOLEDBlack)))
+                                .background(Capsule().fill(ThemePalette.surface(mode: settings.themeMode)).overlay(Capsule().strokeBorder(ThemePalette.hairline(), lineWidth: 0.6)))
                             }
                             .buttonStyle(LiquidPressStyle())
                         }
@@ -291,39 +294,62 @@ struct PageMenuSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                if let url = store.activeTab?.url {
-                    Section {
-                        Button {
-                            dismiss()
-                            store.showSiteSecurity = true
-                        } label: {
-                            HStack(spacing: 12) {
-                                OnionShieldGlyph(statusColor: url.host?.hasSuffix(".onion") == true ? ThemePalette.online : .white.opacity(0.7), size: 22)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(store.activeTab?.title ?? "Страница").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
-                                    Text(url.host ?? url.absoluteString).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                            }
+                // 1:1 Safari Quick Action Row
+                Section {
+                    HStack(spacing: 10) {
+                        safariQuickBtn(L10n.t("Поделиться", "Share"), "square.and.arrow.up") {
+                            showShare = true
                         }
-                        .listRowBackground(ThemePalette.surface(pureOLED: settings.pureOLEDBlack))
+                        safariQuickBtn(L10n.t("Закладка", "Bookmark"), "bookmark") {
+                            if let tab = store.activeTab, let url = tab.url {
+                                store.addFavorite(title: tab.title, urlString: url.absoluteString)
+                            }
+                            dismiss()
+                        }
+                        safariQuickBtn(L10n.t("Обновить", "Reload"), "arrow.clockwise") {
+                            store.reloadCommand?()
+                            dismiss()
+                        }
+                        safariQuickBtn(L10n.t("В приват.", "Private"), "lock.fill") {
+                            store.sendActiveTabToVault()
+                            dismiss()
+                        }
                     }
+                    .padding(.vertical, 4)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                 }
 
-                Section("Действия") {
-                    row("Настройки этого сайта", "slider.horizontal.3", ["3B82F6", "1D4ED8"]) {
-                        dismiss(); store.showPerSiteSheet = true
+                // Compact Safari-style Essential Rows
+                Section {
+                    safariRow(L10n.t("Найти на странице", "Find on Page"), "text.magnifyingglass") {
+                        dismiss()
+                        withAnimation(Motion.snappy()) { store.showFindInPage = true }
                     }
-                    row("Видео плеер HUD (±10с / скорость)", "play.rectangle.fill", ["EF4444", "991B1B"]) {
-                        dismiss(); withAnimation(Motion.snappy()) { store.showVideoHUD = true }
+                    safariRow(L10n.t("Режим чтения", "Show Reader"), "doc.plaintext") {
+                        dismiss()
+                        store.extractReaderCommand? { title, blocks in
+                            store.readerTitle = title
+                            store.readerBlocks = blocks
+                            store.showReaderMode = true
+                        }
                     }
-                    row("Сохранить страницу оффлайн", "arrow.down.doc.fill", ["0EA5E9", "0369A1"]) {
-                        dismiss(); store.saveOfflineArchiveCommand?()
+                    safariRow((store.activeTab?.desktopMode ?? false)
+                              ? L10n.t("Мобильная версия", "Request Mobile Website")
+                              : L10n.t("Версия для ПК", "Request Desktop Website"),
+                              (store.activeTab?.desktopMode ?? false) ? "iphone" : "desktopcomputer") {
+                        store.toggleDesktopModeForActiveTab()
+                        dismiss()
                     }
-                    row("Перевести текст на фото (OCR)", "text.viewfinder", ["10B981", "047857"]) {
+                    safariRow(L10n.t("Настройки веб-сайта", "Website Settings"), "gearshape") {
+                        dismiss()
+                        store.showPerSiteSheet = true
+                    }
+                    safariRow(L10n.t("Перевести текст на фото", "Translate Photo Text"), "text.viewfinder") {
                         dismiss()
                         store.extractImagesForOCRCommand? { urls in
                             guard let first = urls.first else {
-                                store.ocrExtractedText = "Фото на странице не найдены."
+                                store.ocrExtractedText = L10n.t("Фото на странице не найдены.", "No images found on page.")
                                 store.showOCRTranslator = true
                                 return
                             }
@@ -332,71 +358,34 @@ struct PageMenuSheet: View {
                                    let img = UIImage(data: data) {
                                     let txt = await ImageOCRService.recognizeText(from: img)
                                     await MainActor.run {
-                                        store.ocrExtractedText = txt.isEmpty ? "Текст на изображении не найден." : txt
+                                        store.ocrExtractedText = txt.isEmpty ? L10n.t("Текст на изображении не найден.", "No text found on image.") : txt
                                         store.showOCRTranslator = true
                                     }
                                 } else {
                                     await MainActor.run {
-                                        store.showToast("Не удалось загрузить фото", symbol: "exclamationmark.triangle", style: .warning)
+                                        store.showToast(L10n.t("Не удалось загрузить фото", "Failed to load image"), symbol: "exclamationmark.triangle", style: .warning)
                                     }
                                 }
                             }
                         }
                     }
-                    row("Оффлайн-архив", "tray.full.fill", ["6366F1", "4338CA"]) {
-                        dismiss(); store.showOfflineArchive = true
-                    }
-                    row("Обновить страницу", "arrow.clockwise", ["3B82F6", "1D4ED8"]) {
-                        store.reloadCommand?(); dismiss()
-                    }
-                    row("Найти на странице", "text.magnifyingglass", ["6366F1", "4338CA"]) {
+                    safariRow(L10n.t("Сохранить оффлайн", "Save Offline"), "arrow.down.doc") {
                         dismiss()
-                        withAnimation(Motion.snappy()) { store.showFindInPage = true }
-                    }
-                    row("Режим чтения OLED", "doc.plaintext", ["14B8A6", "0F766E"]) {
-                        dismiss()
-                        store.extractReaderCommand? { title, blocks in
-                            store.readerTitle = title
-                            store.readerBlocks = blocks
-                            store.showReaderMode = true
-                        }
-                    }
-                    row(settings.forceDarkWebsites ? "Выключить тёмный CSS" : "Тёмный OLED CSS для сайта", "moon.fill", ["A855F7", "6B21A8"]) {
-                        settings.forceDarkWebsites.toggle()
-                        store.toggleDarkCSSCommand?(settings.forceDarkWebsites)
-                        dismiss()
-                    }
-                    row((store.activeTab?.desktopMode ?? false) ? "Мобильная версия" : "Версия для ПК", "desktopcomputer", ["64748B", "334155"]) {
-                        store.toggleDesktopModeForActiveTab()
-                        dismiss()
-                    }
-                    row("Добавить в Избранное", "star.fill", ["F59E0B", "B45309"]) {
-                        if let tab = store.activeTab, let url = tab.url {
-                            store.addFavorite(title: tab.title, urlString: url.absoluteString)
-                        }
-                        dismiss()
-                    }
-                    row("Отправить в «\(settings.effectiveVaultName)»", "lock.fill", ["EF4444", "991B1B"]) {
-                        store.sendActiveTabToVault()
-                        dismiss()
-                    }
-                    row("Поделиться ссылкой", "square.and.arrow.up", ["10B981", "047857"]) {
-                        showShare = true
-                    }
-                    row("Новая цепочка Tor", "arrow.triangle.2.circlepath", ["9333EA", "581C87"]) {
-                        tor.requestNewCircuit()
-                        dismiss()
+                        store.saveOfflineArchiveCommand?()
                     }
                 }
             }
             .listStyle(.insetGrouped)
+            .listSectionSpacing(.compact)
             .scrollContentBackground(.hidden)
-            .background(ThemePalette.background(pureOLED: settings.pureOLEDBlack).ignoresSafeArea())
-            .navigationTitle("Страница")
+            .background(ThemePalette.background(mode: settings.themeMode).ignoresSafeArea())
+            .navigationTitle(store.activeTab?.url?.host ?? L10n.t("Страница", "Page"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Готово") { dismiss() }.foregroundStyle(.white)
+                    Button(L10n.t("Готово", "Done")) { dismiss() }
+                        .fontWeight(.semibold)
+                        .foregroundStyle(ThemePalette.primaryText(highContrast: true))
                 }
             }
             .sheet(isPresented: $showShare) {
@@ -405,18 +394,47 @@ struct PageMenuSheet: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(ThemePalette.colorScheme)
     }
 
-    private func row(_ title: String, _ symbol: String, _ hexes: [String], action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                TelegramSquircleIcon(symbol: symbol, colors: hexes.map(Color.init(hex:)), size: 28)
-                Text(title).foregroundStyle(.white).font(.system(size: 15, weight: .medium))
-                Spacer()
+    private func safariQuickBtn(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.light()
+            action()
+        } label: {
+            VStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(ThemePalette.primaryText(highContrast: true))
+                Text(title)
+                    .font(ThemePalette.uiFont(11, weight: .medium))
+                    .foregroundStyle(ThemePalette.secondaryText(highContrast: true))
+                    .lineLimit(1)
             }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(ThemePalette.surface(mode: settings.themeMode)))
         }
-        .listRowBackground(ThemePalette.surface(pureOLED: settings.pureOLEDBlack))
+        .buttonStyle(LiquidPressStyle())
+    }
+
+    private func safariRow(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.light()
+            action()
+        } label: {
+            HStack(spacing: 12) {
+                Text(title)
+                    .font(ThemePalette.uiFont(15.5, weight: .regular))
+                    .foregroundStyle(ThemePalette.primaryText(highContrast: true))
+                Spacer()
+                Image(systemName: symbol)
+                    .font(.system(size: 17, weight: .regular))
+                    .foregroundStyle(ThemePalette.primaryText(highContrast: true).opacity(0.85))
+            }
+            .padding(.vertical, 2)
+        }
+        .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
     }
 }
 
@@ -521,46 +539,78 @@ struct DownloadsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var previewURL: URL?
 
+    private func isVideoFile(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return [".mp4", ".mov", ".m4v", ".webm", ".ts"].contains { lower.hasSuffix($0) }
+    }
+
     var body: some View {
         NavigationStack {
             List {
                 if manager.items.isEmpty {
-                    Text("Загрузок пока нет. Файлы также доступны в приложении «Файлы» → DarkOnion.")
-                        .font(.system(size: 13.5))
+                    Text(L10n.t("Загрузок пока нет. Видео и файлы также доступны в приложении «Файлы» → DarkOnion.", "No downloads yet. Videos and files are also available in Files → DarkOnion."))
+                        .font(ThemePalette.uiFont(13.5))
                         .foregroundStyle(.secondary)
-                        .listRowBackground(ThemePalette.surface(pureOLED: settings.pureOLEDBlack))
+                        .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
                 } else {
                     ForEach(manager.items) { item in
-                        Button {
-                            if item.isCompleted {
-                                previewURL = manager.fileURL(for: item)
-                            }
-                        } label: {
-                            HStack(spacing: 12) {
-                                TelegramSquircleIcon(symbol: "doc.fill", colors: [Color(hex: "3B82F6"), Color(hex: "1E40AF")], size: 32)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.filename).foregroundStyle(.white).font(.system(size: 14.5, weight: .medium)).lineLimit(1)
-                                    Text(item.isCompleted ? item.formattedSize : "Загрузка \(Int(item.progress * 100))%…")
-                                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                        let isVid = isVideoFile(item.filename)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Button {
+                                if item.isCompleted {
+                                    previewURL = manager.fileURL(for: item)
                                 }
-                                Spacer()
+                            } label: {
+                                HStack(spacing: 12) {
+                                    TelegramSquircleIcon(
+                                        symbol: isVid ? "film.fill" : "doc.fill",
+                                        colors: isVid
+                                            ? [Color(hex: "0A84FF")]
+                                            : [Color(hex: "5E5CE6")],
+                                        size: 30
+                                    )
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.filename)
+                                            .foregroundStyle(ThemePalette.primaryText(highContrast: true))
+                                            .font(ThemePalette.uiFont(14.5, weight: .medium))
+                                            .lineLimit(1)
+                                        Text(item.errorMessage ?? (item.isCompleted ? item.formattedSize : "\(L10n.t("Загрузка", "Downloading")) \(Int(item.progress * 100))%…"))
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(item.errorMessage != nil ? ThemePalette.danger : .secondary)
+                                    }
+                                    Spacer()
+                                }
+                            }
+                            if !item.isCompleted && item.errorMessage == nil {
+                                ProgressView(value: min(1.0, max(0.02, item.progress)))
+                                    .tint(ThemePalette.online)
                             }
                         }
-                        .listRowBackground(ThemePalette.surface(pureOLED: settings.pureOLEDBlack))
-                        .swipeActions {
-                            Button("Удалить", role: .destructive) { manager.delete(item) }
+                        .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
+                        .swipeActions(edge: .leading) {
+                            if item.isCompleted && isVid {
+                                Button(L10n.t("В Фото", "Photos")) {
+                                    VideoDownloadService.shared.saveToPhotos(fileURL: manager.fileURL(for: item)) { ok, msg in
+                                        BrowserStore.shared.showToast(msg, symbol: ok ? "photo.fill" : "exclamationmark.triangle", style: ok ? .success : .warning)
+                                    }
+                                }
+                                .tint(ThemePalette.online)
+                            }
+                        }
+                        .swipeActions(edge: .trailing) {
+                            Button(L10n.t("Удалить", "Delete"), role: .destructive) { manager.delete(item) }
                         }
                     }
                 }
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-            .background(ThemePalette.background(pureOLED: settings.pureOLEDBlack).ignoresSafeArea())
-            .navigationTitle("Загрузки")
+            .background(ThemePalette.background(mode: settings.themeMode).ignoresSafeArea())
+            .navigationTitle(L10n.t("Загрузки", "Downloads"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Готово") { dismiss() }.foregroundStyle(.white)
+                    Button(L10n.t("Готово", "Done")) { dismiss() }.foregroundStyle(ThemePalette.primaryText(highContrast: true))
                 }
             }
             .sheet(item: Binding(
@@ -570,7 +620,7 @@ struct DownloadsView: View {
                 QuickLookPreview(url: wrapper.url)
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(ThemePalette.colorScheme)
     }
 }
 

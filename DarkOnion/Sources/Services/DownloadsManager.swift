@@ -9,15 +9,13 @@ final class DownloadsManager: ObservableObject {
     @Published var items: [DownloadItem] = []
 
     private let storageKey = "DarkOnion.Downloads.v1"
-
-    var downloadsDirectory: URL {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-        let dir = docs.appendingPathComponent("Downloads", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }
+    let downloadsDirectory: URL
 
     private init() {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        let dir = docs.appendingPathComponent("Downloads", isDirectory: true)
+        FileProtectionHelper.hardenDirectory(dir)
+        self.downloadsDirectory = dir
         load()
     }
 
@@ -81,7 +79,7 @@ final class DownloadsManager: ObservableObject {
         let safe = uniqueFilename(preferred: suggestedName)
         let url = downloadsDirectory.appendingPathComponent(safe)
         do {
-            try data.write(to: url)
+            try data.write(to: url, options: [.atomic, .completeFileProtection])
             registerCompleted(filename: safe, sourceURL: sourceURL, fileSize: Int64(data.count))
             return true
         } catch {
@@ -108,14 +106,12 @@ final class DownloadsManager: ObservableObject {
     }
 
     private func load() {
-        guard let data = UserDefaults.standard.data(forKey: storageKey),
-              let decoded = try? JSONDecoder().decode([DownloadItem].self, from: data) else { return }
-        items = decoded
+        if let decoded = SecureCryptoBox.loadEncrypted([DownloadItem].self, forKey: storageKey) {
+            items = decoded
+        }
     }
 
     private func save() {
-        if let data = try? JSONEncoder().encode(items) {
-            UserDefaults.standard.set(data, forKey: storageKey)
-        }
+        SecureCryptoBox.saveEncrypted(items, forKey: storageKey)
     }
 }

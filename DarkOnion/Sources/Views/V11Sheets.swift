@@ -196,8 +196,8 @@ struct OfflineArchiveView: View {
                                 TelegramSquircleIcon(
                                     symbol: item.kind == .image ? "photo.fill" : "doc.richtext.fill",
                                     colors: item.kind == .image
-                                        ? [Color(hex: "2DD4BF"), Color(hex: "0F766E")]
-                                        : [Color(hex: "6366F1"), Color(hex: "4338CA")],
+                                        ? [Color(hex: "0EA5A4")]
+                                        : [Color(hex: "5E5CE6")],
                                     size: 32
                                 )
                                 VStack(alignment: .leading, spacing: 2) {
@@ -327,47 +327,63 @@ private struct TranslationPresentationModifier: ViewModifier {
 
 struct VideoHUDOverlay: View {
     @ObservedObject var store: BrowserStore
+    @ObservedObject var settings: AppSettings
     @State private var originalBrightness: CGFloat = UIScreen.main.brightness
     private let speeds: [Double] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0]
+
+    private var isLight: Bool { settings.themeMode == .light }
+    private var iconTint: Color { isLight ? Color(hex: "1C1C1E") : .white }
 
     var body: some View {
         HStack(spacing: 12) {
             if store.videoLocked {
                 Button {
                     store.videoLocked = false
+                    store.bumpVideoHUDTimer()
                     Haptics.medium()
                 } label: {
                     Label(L10n.t("Разблокировать экран", "Unlock Screen"), systemImage: "lock.open.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .font(ThemePalette.uiFont(13, weight: .semibold))
+                        .foregroundStyle(iconTint)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                 }
             } else {
-                Button { store.videoSeekCommand?(-10); Haptics.light() } label: {
-                    Image(systemName: "gobackward.10").font(.system(size: 18)).foregroundStyle(.white)
+                Button { store.videoSeekCommand?(-10); store.bumpVideoHUDTimer(); Haptics.light() } label: {
+                    Image(systemName: "gobackward.10").font(.system(size: 18)).foregroundStyle(iconTint)
                 }
                 Menu {
                     ForEach(speeds, id: \.self) { sp in
                         Button("\(String(format: "%g", sp))×") {
                             store.videoSpeed = sp
                             store.videoSpeedCommand?(sp)
+                            store.bumpVideoHUDTimer()
                             Haptics.selection()
                         }
                     }
                 } label: {
                     Text("\(String(format: "%g", store.videoSpeed))×")
                         .font(.system(size: 13, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(iconTint)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
-                        .background(Capsule().fill(Color.white.opacity(0.18)))
+                        .background(Capsule().fill(iconTint.opacity(0.16)))
                 }
-                Button { store.videoSeekCommand?(10); Haptics.light() } label: {
-                    Image(systemName: "goforward.10").font(.system(size: 18)).foregroundStyle(.white)
+                Button { store.videoSeekCommand?(10); store.bumpVideoHUDTimer(); Haptics.light() } label: {
+                    Image(systemName: "goforward.10").font(.system(size: 18)).foregroundStyle(iconTint)
                 }
-                Button { store.videoPiPCommand?(); Haptics.light() } label: {
-                    Image(systemName: "pip.enter").font(.system(size: 16)).foregroundStyle(.white)
+                Button { store.videoPiPCommand?(); store.bumpVideoHUDTimer(); Haptics.light() } label: {
+                    Image(systemName: "pip.enter").font(.system(size: 16)).foregroundStyle(iconTint)
+                }
+                Button {
+                    store.cancelVideoHUDAutoHide()
+                    store.rescanVideosCommand?()
+                    store.showVideoDownloader = true
+                    Haptics.medium()
+                } label: {
+                    Image(systemName: "arrow.down.to.line")
+                        .font(.system(size: 15.5, weight: .semibold))
+                        .foregroundStyle(store.detectedVideos.isEmpty ? iconTint.opacity(0.75) : Color(hex: "0A84FF"))
                 }
                 Button {
                     if store.videoBrightnessBoost {
@@ -377,36 +393,286 @@ struct VideoHUDOverlay: View {
                         UIScreen.main.brightness = 1.0
                     }
                     store.videoBrightnessBoost.toggle()
+                    store.bumpVideoHUDTimer()
                     Haptics.selection()
                 } label: {
                     Image(systemName: store.videoBrightnessBoost ? "sun.max.fill" : "sun.max")
                         .font(.system(size: 16))
-                        .foregroundStyle(store.videoBrightnessBoost ? Color(hex: "FBBF24") : .white)
+                        .foregroundStyle(store.videoBrightnessBoost ? Color(hex: "FBBF24") : iconTint)
                 }
-                Button { store.videoLocked = true; Haptics.medium() } label: {
-                    Image(systemName: "lock.fill").font(.system(size: 15)).foregroundStyle(.white)
+                Button { store.videoLocked = true; store.cancelVideoHUDAutoHide(); Haptics.medium() } label: {
+                    Image(systemName: "lock.fill").font(.system(size: 15)).foregroundStyle(iconTint)
                 }
                 Button {
                     if store.videoBrightnessBoost {
                         UIScreen.main.brightness = originalBrightness
                         store.videoBrightnessBoost = false
                     }
+                    store.cancelVideoHUDAutoHide()
                     store.showVideoHUD = false
                 } label: {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 17)).foregroundStyle(.white.opacity(0.65))
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 17)).foregroundStyle(iconTint.opacity(0.60))
                 }
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
         .background {
-            LiquidGlassBackground(shape: Capsule(), tintOpacity: 0.84, interactive: true)
+            LiquidGlassBackground(shape: Capsule(), tintOpacity: settings.glassOpacity, interactive: true)
+        }
+        .onAppear {
+            if !store.videoLocked { store.bumpVideoHUDTimer() }
         }
         .onDisappear {
+            store.cancelVideoHUDAutoHide()
             if store.videoBrightnessBoost {
                 UIScreen.main.brightness = originalBrightness
                 store.videoBrightnessBoost = false
             }
+        }
+    }
+}
+
+// MARK: - Video Quality & Destination Picker Sheet (In-Player Download Button)
+
+struct VideoDownloaderSheet: View {
+    @ObservedObject var store: BrowserStore
+    @ObservedObject var tor: TorManager
+    @ObservedObject var settings: AppSettings
+    @ObservedObject var downloader = VideoDownloadService.shared
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var destination: VideoSaveDestination = .photos
+    @State private var manualURL = ""
+    @State private var hlsVariantsByID: [String: [HLSQualityVariant]] = [:]
+    @State private var drmVideoIDs: Set<String> = []
+    @State private var loadingVariantIDs: Set<String> = []
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section(L10n.t("КУДА СОХРАНИТЬ", "SAVE TO")) {
+                    Picker(L10n.t("Куда сохранить", "Destination"), selection: $destination) {
+                        ForEach(VideoSaveDestination.allCases) { d in
+                            Label(d.title, systemImage: d.systemImage).tag(d)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
+                }
+
+                if store.detectedVideos.isEmpty {
+                    Section {
+                        VStack(spacing: 8) {
+                            Image(systemName: "film.stack")
+                                .font(.system(size: 32, weight: .light))
+                                .foregroundStyle(.secondary)
+                            Text(L10n.t("Запустите видео на странице — здесь появится меню качества", "Play a video on the page to pick quality here"))
+                                .font(ThemePalette.uiFont(13))
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 18)
+                        .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
+                    }
+                } else {
+                    Section(L10n.t("КАЧЕСТВО И ПОТОКИ (\(store.detectedVideos.count))", "QUALITY & STREAMS (\(store.detectedVideos.count))")) {
+                        ForEach(store.detectedVideos) { item in
+                            videoRow(item)
+                                .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
+                        }
+                    }
+                }
+
+                Section(L10n.t("ПО ПРЯМОЙ ССЫЛКЕ", "DIRECT LINK")) {
+                    HStack(spacing: 8) {
+                        TextField("https://.../video.mp4 / .m3u8", text: $manualURL)
+                            .keyboardType(.URL)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                        Button(L10n.t("Скачать", "Save")) {
+                            let trimmed = manualURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard let url = URL(string: trimmed) else { return }
+                            let fmt: VideoStreamFormat = trimmed.lowercased().contains(".m3u8") ? .hls : (trimmed.lowercased().contains(".webm") ? .webm : .mp4)
+                            let item = DetectedVideoItem(id: trimmed, urlString: trimmed, title: store.activeTab?.title ?? "video", format: fmt, qualityHint: "Оригинал", pageHost: url.host ?? "")
+                            startDownload(item, variantURL: nil)
+                            manualURL = ""
+                        }
+                        .fontWeight(.semibold)
+                        .foregroundStyle(Color(hex: "0A84FF"))
+                        .disabled(manualURL.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                    .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
+                }
+            }
+            .listStyle(.insetGrouped)
+            .listSectionSpacing(.compact)
+            .scrollContentBackground(.hidden)
+            .background(ThemePalette.background(mode: settings.themeMode).ignoresSafeArea())
+            .navigationTitle(L10n.t("Скачать видео", "Download Video"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(L10n.t("Готово", "Done")) { dismiss() }
+                        .fontWeight(.semibold)
+                }
+            }
+        }
+        .preferredColorScheme(ThemePalette.colorScheme)
+        .onAppear {
+            store.rescanVideosCommand?()
+            for item in store.detectedVideos where item.format == .hls {
+                loadHLSQualities(for: item)
+            }
+        }
+    }
+
+    private func videoRow(_ item: DetectedVideoItem) -> some View {
+        let isActive = downloader.activeVideoIDs.contains(item.id)
+        let pct = downloader.progressByID[item.id] ?? 0
+        let status = downloader.statusByID[item.id]
+        let isDRM = drmVideoIDs.contains(item.id)
+        let variants = hlsVariantsByID[item.id] ?? []
+        let loadingVar = loadingVariantIDs.contains(item.id)
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                TelegramSquircleIcon(
+                    symbol: item.format == .hls ? "antenna.radiowaves.left.and.right" : "film.fill",
+                    colors: item.format == .hls ? [Color(hex: "7C5CBF")] : [Color(hex: "0A84FF")],
+                    size: 30
+                )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title)
+                        .font(ThemePalette.uiFont(14, weight: .semibold))
+                        .foregroundStyle(ThemePalette.primaryText(highContrast: true))
+                        .lineLimit(1)
+                    HStack(spacing: 5) {
+                        Text(item.format.rawValue)
+                            .font(.system(size: 10, weight: .bold))
+                            .padding(.horizontal, 6).padding(.vertical, 1.5)
+                            .background(Capsule().fill(Color(hex: "0A84FF").opacity(0.16)))
+                            .foregroundStyle(Color(hex: "0A84FF"))
+                        Text(item.qualityHint.isEmpty ? L10n.t("Оригинал", "Original") : item.qualityHint)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                if isActive {
+                    Button { downloader.cancel(videoID: item.id) } label: {
+                        Image(systemName: "stop.circle.fill").font(.system(size: 26)).foregroundStyle(ThemePalette.danger)
+                    }
+                    .buttonStyle(.plain)
+                } else if isDRM {
+                    Text("DRM")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(ThemePalette.danger)
+                } else if item.format == .hls && loadingVar {
+                    ProgressView()
+                } else if !variants.isEmpty {
+                    Menu {
+                        ForEach(variants) { v in
+                            Button {
+                                startDownload(item, variantURL: v.url)
+                            } label: {
+                                Label(
+                                    v.bitrateText.isEmpty ? v.label : "\(v.label) (\(v.bitrateText))",
+                                    systemImage: "arrow.down.circle"
+                                )
+                            }
+                        }
+                    } label: {
+                        Text(L10n.t("Качество", "Quality"))
+                            .font(ThemePalette.uiFont(12.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(Color(hex: "0A84FF")))
+                    }
+                } else {
+                    Button { startDownload(item, variantURL: nil) } label: {
+                        Text(L10n.t("Оригинал", "Original"))
+                            .font(ThemePalette.uiFont(12.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(Color(hex: "0A84FF")))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            if isDRM {
+                Text(L10n.t("Поток защищён DRM / шифрованием — скачать без ключа нельзя.", "Stream is DRM/key protected and cannot be downloaded."))
+                    .font(ThemePalette.uiFont(11.5))
+                    .foregroundStyle(ThemePalette.danger)
+            }
+            if isActive || (status != nil && pct > 0) {
+                VStack(alignment: .leading, spacing: 3) {
+                    ProgressView(value: min(1.0, max(0.02, pct))).tint(Color(hex: "0A84FF"))
+                    if let status {
+                        Text(status).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func loadHLSQualities(for item: DetectedVideoItem) {
+        guard let url = item.url, hlsVariantsByID[item.id] == nil, !loadingVariantIDs.contains(item.id) else { return }
+        loadingVariantIDs.insert(item.id)
+        let fetchBlock: (@escaping (String?, String?, String?) -> Void) -> Void = { cb in
+            if let hook = store.fetchCookiesForURLCommand {
+                hook(url) { c, r, ua in cb(c, r, ua) }
+            } else {
+                cb(nil, store.activeTab?.urlString, nil)
+            }
+        }
+        fetchBlock { cookie, referer, ua in
+            Task {
+                let res = await downloader.fetchHLSVariants(
+                    from: url,
+                    referer: referer ?? store.activeTab?.urlString,
+                    cookieHeader: cookie,
+                    userAgent: ua,
+                    useTorProxy: tor.phase.isConnected
+                )
+                await MainActor.run {
+                    loadingVariantIDs.remove(item.id)
+                    if res.isDRM { drmVideoIDs.insert(item.id) }
+                    else if !res.variants.isEmpty { hlsVariantsByID[item.id] = res.variants }
+                }
+            }
+        }
+    }
+
+    private func startDownload(_ item: DetectedVideoItem, variantURL: URL?) {
+        guard let url = variantURL ?? item.url else { return }
+        let dest = destination
+        if let hook = store.fetchCookiesForURLCommand {
+            hook(url) { cookieHeader, referer, ua in
+                downloader.download(
+                    video: item,
+                    overrideVariantURL: variantURL,
+                    destination: dest,
+                    referer: referer ?? store.activeTab?.urlString,
+                    cookieHeader: cookieHeader,
+                    userAgent: ua,
+                    useTorProxy: tor.phase.isConnected
+                )
+            }
+        } else {
+            downloader.download(
+                video: item,
+                overrideVariantURL: variantURL,
+                destination: dest,
+                referer: store.activeTab?.urlString,
+                cookieHeader: nil,
+                userAgent: nil,
+                useTorProxy: tor.phase.isConnected
+            )
         }
     }
 }

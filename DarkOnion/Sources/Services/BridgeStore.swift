@@ -35,9 +35,7 @@ final class BridgeStore: ObservableObject {
     }
 
     private func load() {
-        if let data = UserDefaults.standard.data(forKey: storageKey),
-           let decoded = try? JSONDecoder().decode([TorBridge].self, from: data),
-           !decoded.isEmpty {
+        if let decoded = SecureCryptoBox.loadEncrypted([TorBridge].self, forKey: storageKey), !decoded.isEmpty {
             bridges = decoded
         }
         lastUpdatedAt = UserDefaults.standard.object(forKey: updatedAtKey) as? Date
@@ -45,7 +43,7 @@ final class BridgeStore: ObservableObject {
     }
 
     func save() {
-        if let data = try? JSONEncoder().encode(bridges) { UserDefaults.standard.set(data, forKey: storageKey) }
+        SecureCryptoBox.saveEncrypted(bridges, forKey: storageKey)
         UserDefaults.standard.set(lastUpdatedAt, forKey: updatedAtKey)
         UserDefaults.standard.set(lastSourceName, forKey: sourceNameKey)
     }

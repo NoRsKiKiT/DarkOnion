@@ -25,6 +25,10 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>DarkOnionBuildCommit</key>
+	<string>local</string>
+	<key>DarkOnionBuildDate</key>
+	<string></string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -58,7 +62,7 @@
 		<true/>
 	</dict>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Face ID защищает вашу приватную папку вкладок и не даёт посторонним открыть её.</string>
+	<string>Face ID защищает вашу приватную папку вкладок и зашифрованный менеджер паролей.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Локальный доступ нужен для подключения браузера к встроенному прокси Tor (127.0.0.1).</string>
 	<key>NSMicrophoneUsageDescription</key>

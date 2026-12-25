@@ -109,8 +109,8 @@ final class ContentBlockerService {
       };
       // Remove invisible full-screen click-hijack overlays frequently placed over video players / page arrows
       function purgeOverlays() {
-        var nodes = document.querySelectorAll('a[target="_blank"], div[onclick], div[style*="z-index: 2147483647"], div[style*="z-index:999999"]');
-        for (var i = 0; i < nodes.length; i++) {
+        var nodes = document.querySelectorAll('div[style*="z-index"], a[style*="z-index"], div[onclick][style*="position"]');
+        for (var i = 0; i < nodes.length && i < 60; i++) {
           var el = nodes[i];
           var cs = window.getComputedStyle(el);
           if ((cs.position === 'fixed' || cs.position === 'absolute') && parseInt(cs.zIndex || '0', 10) > 9999) {
@@ -122,8 +122,8 @@ final class ContentBlockerService {
           }
         }
       }
-      setTimeout(purgeOverlays, 700);
-      setTimeout(purgeOverlays, 2200);
+      setTimeout(purgeOverlays, 750);
+      setTimeout(purgeOverlays, 2400);
     })();
     """
 
@@ -146,24 +146,38 @@ final class ContentBlockerService {
               visibility: hidden !important;
               pointer-events: none !important;
             }
-            html, body { overflow: auto !important; position: static !important; }
+            html.has-cookie-banner, body.cookie-modal-open, body.modal-open { overflow: auto !important; }
           `;
           (document.head || document.documentElement).appendChild(style);
         })();
         """
     }
 
-    // Advanced Video HUD Script (double-tap ±10s, playback speed, PiP)
-    static let videoEnhancerScriptSource: String = """
+    // Advanced Video HUD Script (auto-open on play, double-tap ±10s, playback speed, PiP)
+    static let videoEnhancerScriptSource: String = #"""
     (function() {
       if (window.__darkOnionVideoHUD) return;
       window.__darkOnionVideoHUD = true;
+      function notifyVideo(kind) {
+        try { window.webkit.messageHandlers.darkOnionStats.postMessage(kind); } catch(e) {}
+      }
+      document.addEventListener('play', function(e) {
+        if (e.target && e.target.tagName === 'VIDEO') notifyVideo({ videoPlay: true });
+      }, true);
+      document.addEventListener('playing', function(e) {
+        if (e.target && e.target.tagName === 'VIDEO') notifyVideo({ videoPlay: true });
+      }, true);
+      document.addEventListener('click', function(e) {
+        if (e.target && (e.target.tagName === 'VIDEO' || (e.target.closest && e.target.closest('video')))) {
+          notifyVideo({ videoTouch: true });
+        }
+      }, true);
       document.addEventListener('dblclick', function(e) {
         var v = document.querySelector('video');
         if (!v) return;
         var mid = window.innerWidth / 2;
-        if (e.clientX < mid * 0.85) { v.currentTime = Math.max(0, v.currentTime - 10); }
-        else if (e.clientX > mid * 1.15) { v.currentTime = Math.min(v.duration || 99999, v.currentTime + 10); }
+        if (e.clientX < mid * 0.85) { v.currentTime = Math.max(0, v.currentTime - 10); notifyVideo({ videoTouch: true }); }
+        else if (e.clientX > mid * 1.15) { v.currentTime = Math.min(v.duration || 99999, v.currentTime + 10); notifyVideo({ videoTouch: true }); }
       });
       window.__darkOnionSetSpeed = function(rate) {
         var vs = document.querySelectorAll('video');
@@ -183,8 +197,199 @@ final class ContentBlockerService {
         }
         return false;
       };
+      // Universal Video Stream Sniffer (MP4 / WebM / MOV / M4V / HLS .m3u8)
+      var seenVideos = {};
+      function reportVideo(rawUrl, hint) {
+        try {
+          if (!rawUrl || typeof rawUrl !== 'string') return;
+          if (rawUrl.indexOf('blob:') === 0 || rawUrl.indexOf('data:') === 0) return;
+          var abs = new URL(rawUrl, location.href).href;
+          if (seenVideos[abs]) return;
+          if (!/\.(mp4|m3u8|webm|mov|m4v)(\?|$|#)/i.test(abs)) return;
+          seenVideos[abs] = true;
+          notifyVideo({
+            detectedVideo: {
+              url: abs,
+              title: document.title || location.hostname || 'Video',
+              host: location.hostname || '',
+              hint: hint || ''
+            }
+          });
+        } catch(e) {}
+      }
+      function scanVideos() {
+        var nodes = document.querySelectorAll('video, video source, source[type*="video"], a[href*=".mp4"], a[href*=".m3u8"]');
+        for (var i = 0; i < nodes.length; i++) {
+          var el = nodes[i];
+          if (el.tagName === 'VIDEO') {
+            attachPlayerButton(el);
+          }
+          var q = (el.videoHeight ? (el.videoHeight + 'p') : (el.getAttribute('label') || el.getAttribute('size') || ''));
+          reportVideo(el.currentSrc || el.src || el.getAttribute('src') || el.getAttribute('href'), q);
+        }
+      }
+      window.__darkOnionScanVideos = scanVideos;
+      setTimeout(scanVideos, 900);
+      setTimeout(scanVideos, 2800);
+      // Lightweight throttled observer for SPA video players
+      var pendingScan = null;
+      if (window.MutationObserver && document.documentElement) {
+        var mo = new MutationObserver(function(muts) {
+          for (var i = 0; i < muts.length; i++) {
+            var added = muts[i].addedNodes;
+            if (!added || !added.length) continue;
+            for (var j = 0; j < added.length; j++) {
+              var n = added[j];
+              if (n.nodeType === 1 && (n.tagName === 'VIDEO' || (n.querySelector && n.querySelector('video')))) {
+                if (!pendingScan) {
+                  pendingScan = setTimeout(function() { pendingScan = null; scanVideos(); }, 900);
+                }
+                return;
+              }
+            }
+          }
+        });
+        mo.observe(document.documentElement, { childList: true, subtree: true });
+      }
+      var origFetch = window.fetch;
+      if (origFetch) {
+        window.fetch = function(input) {
+          try {
+            var u = (typeof input === 'string') ? input : (input && input.url ? input.url : '');
+            reportVideo(u, '');
+          } catch(e) {}
+          return origFetch.apply(this, arguments);
+        };
+      }
+      var origOpen = XMLHttpRequest.prototype.open;
+      XMLHttpRequest.prototype.open = function(method, url) {
+        try { reportVideo(String(url || ''), ''); } catch(e) {}
+        return origOpen.apply(this, arguments);
+      };
+      document.addEventListener('loadedmetadata', function(e) {
+        if (e.target && e.target.tagName === 'VIDEO') {
+          var q = e.target.videoHeight ? (e.target.videoHeight + 'p') : '';
+          reportVideo(e.target.currentSrc || e.target.src, q);
+          attachPlayerButton(e.target);
+        }
+      }, true);
+      function attachPlayerButton(video) {
+        try {
+          if (!video || video.__doHasDlBtn) return;
+          var host = video.parentElement;
+          if (!host || host.querySelector('.__do-dl-btn')) return;
+          var rect = video.getBoundingClientRect();
+          if (rect.width < 140 || rect.height < 90) return;
+          video.__doHasDlBtn = true;
+          if (window.getComputedStyle(host).position === 'static') host.style.position = 'relative';
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = '__do-dl-btn';
+          btn.setAttribute('aria-label', 'Download video');
+          btn.style.cssText = 'position:absolute;top:10px;right:10px;z-index:2147483000;width:34px;height:34px;border-radius:17px;border:0.75px solid rgba(255,255,255,0.24);background:rgba(16,16,20,0.68);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);display:flex;align-items:center;justify-content:center;padding:0;cursor:pointer;opacity:0.88;';
+          btn.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none"><path d="M12 4.5v10.5M7.8 11.2l4.2 4.2 4.2-4.2M5.5 19.2h13" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+          btn.addEventListener('click', function(ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            scanVideos();
+            notifyVideo({ openVideoDownloader: true });
+          }, true);
+          host.appendChild(btn);
+        } catch(e) {}
+      }
+      document.addEventListener('playing', function(e) {
+        if (e.target && e.target.tagName === 'VIDEO') attachPlayerButton(e.target);
+      }, true);
     })();
-    """
+    """#
+
+    // Highest-resolution image resolver for long-press -> «Сохранить в галерею» (original quality)
+    static let imageContextScriptSource: String = #"""
+    (function() {
+      if (window.__darkOnionImgCtx) return;
+      window.__darkOnionImgCtx = true;
+      function bestFromSrcset(srcset) {
+        if (!srcset) return null;
+        var bestUrl = null, bestScore = -1;
+        var parts = srcset.split(',');
+        for (var i = 0; i < parts.length; i++) {
+          var seg = parts[i].trim().split(/\s+/);
+          if (!seg[0]) continue;
+          var score = 1;
+          if (seg[1]) {
+            var v = parseFloat(seg[1]);
+            if (seg[1].endsWith('w')) score = v || 1;
+            else if (seg[1].endsWith('x')) score = (v || 1) * 1000;
+          }
+          if (score >= bestScore) { bestScore = score; bestUrl = seg[0]; }
+        }
+        return bestUrl;
+      }
+      function isImgHref(u) {
+        return /\.(jpe?g|png|webp|gif|avif|heic|bmp|tiff?)(\?|$|#)/i.test(u || '');
+      }
+      function resolveBestImage(el, includeComputedBg) {
+        if (!el) return null;
+        var img = (el.tagName === 'IMG') ? el : (el.closest ? el.closest('img') : null);
+        if (!img && el.querySelector && includeComputedBg) img = el.querySelector('img');
+        if (img) {
+          var link = img.closest ? img.closest('a[href]') : null;
+          if (link && isImgHref(link.href)) {
+            return { url: link.href, alt: img.alt || '' };
+          }
+          var pic = img.closest ? img.closest('picture') : null;
+          if (pic) {
+            var sources = pic.querySelectorAll('source[srcset]');
+            for (var s = 0; s < sources.length; s++) {
+              var cand = bestFromSrcset(sources[s].getAttribute('srcset'));
+              if (cand) try { return { url: new URL(cand, location.href).href, alt: img.alt || '' }; } catch(e) {}
+            }
+          }
+          var attrs = ['data-original', 'data-full', 'data-hires', 'data-zoom-image', 'data-large', 'data-src', 'data-lazy-src'];
+          for (var a = 0; a < attrs.length; a++) {
+            var val = img.getAttribute(attrs[a]);
+            if (val && /^https?:\/\//i.test(val)) return { url: val, alt: img.alt || '' };
+          }
+          var fromSet = bestFromSrcset(img.getAttribute('srcset'));
+          if (fromSet) {
+            try { return { url: new URL(fromSet, location.href).href, alt: img.alt || '' }; } catch(e) {}
+          }
+          var raw = img.currentSrc || img.src || '';
+          if (raw && !raw.startsWith('data:')) {
+            try { return { url: new URL(raw, location.href).href, alt: img.alt || '' }; } catch(e) {}
+          }
+        }
+        if (includeComputedBg) {
+          try {
+            var cur = el;
+            for (var d = 0; d < 3 && cur; d++) {
+              var bg = window.getComputedStyle(cur).backgroundImage || '';
+              var m = bg.match(/url\(["']?(https?:\/\/[^"')]+)["']?\)/i);
+              if (m && m[1]) return { url: m[1], alt: '' };
+              cur = cur.parentElement;
+            }
+          } catch(e) {}
+        }
+        return null;
+      }
+      window.__darkOnionImageAt = function(x, y) {
+        var el = document.elementFromPoint(x, y);
+        var res = resolveBestImage(el, true);
+        return res ? res.url : null;
+      };
+      // Zero getComputedStyle on touchstart to prevent layout thrashing during scrolling!
+      function track(e) {
+        var t = e.target;
+        var res = resolveBestImage(t, e.type === 'contextmenu');
+        window.__darkOnionLastTouchedImage = res ? res.url : null;
+        if (res && res.url) {
+          try { window.webkit.messageHandlers.darkOnionStats.postMessage({ touchedImage: res.url }); } catch(err) {}
+        }
+      }
+      document.addEventListener('touchstart', track, { capture: true, passive: true });
+      document.addEventListener('contextmenu', track, { capture: true, passive: true });
+    })();
+    """#
 
     static func forceDarkOLEDUserScriptSource(dimmer: Double) -> String {
         let clampedDim = max(0.0, min(0.75, dimmer))
@@ -196,12 +401,89 @@ final class ContentBlockerService {
           style.id = 'darkonion-oled-style';
           style.textContent = `
             html { background: #000 !important; filter: invert(0.92) hue-rotate(180deg) brightness(\(brightness)) !important; }
-            img, video, picture, canvas, svg, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) brightness(\(brightness)) !important; }
+            img, video, picture, canvas, svg, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }
           `;
           (document.head || document.documentElement).appendChild(style);
         })();
         """
     }
+
+    // Main-frame only login form detection & safe React/Vue-compatible autofill
+    static let passwordFormScriptSource: String = """
+    (function() {
+      if (window.__darkOnionPwdHook) return;
+      window.__darkOnionPwdHook = true;
+      function send(payload) {
+        try { window.webkit.messageHandlers.darkOnionStats.postMessage(payload); } catch(e) {}
+      }
+      function findUserField(root, pwInput) {
+        var inputs = (root || document).querySelectorAll('input');
+        var candidate = null;
+        for (var i = 0; i < inputs.length; i++) {
+          var el = inputs[i];
+          if (el === pwInput) break;
+          var t = (el.type || 'text').toLowerCase();
+          if (t === 'email' || t === 'text' || t === 'tel' || el.autocomplete === 'username') {
+            if (el.offsetParent !== null || el.value) candidate = el;
+          }
+        }
+        return candidate;
+      }
+      function setNativeValue(el, value) {
+        if (!el) return;
+        var proto = window.HTMLInputElement && window.HTMLInputElement.prototype;
+        var desc = proto ? Object.getOwnPropertyDescriptor(proto, 'value') : null;
+        if (desc && desc.set) desc.set.call(el, value);
+        else el.value = value;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      document.addEventListener('focusin', function(e) {
+        var t = e.target;
+        if (t && t.tagName === 'INPUT' && (t.type || '').toLowerCase() === 'password') {
+          send({ passwordFieldFocused: true });
+        }
+      }, true);
+      document.addEventListener('focusout', function(e) {
+        var t = e.target;
+        if (t && t.tagName === 'INPUT' && (t.type || '').toLowerCase() === 'password') {
+          setTimeout(function() {
+            var a = document.activeElement;
+            if (!a || a.tagName !== 'INPUT' || (a.type || '').toLowerCase() !== 'password') {
+              send({ passwordFieldFocused: false });
+            }
+          }, 220);
+        }
+      }, true);
+      document.addEventListener('submit', function(e) {
+        try {
+          var form = e.target;
+          if (!form || !form.querySelector) return;
+          var pw = form.querySelector('input[type="password"]');
+          if (!pw || !pw.value || pw.value.length < 1) return;
+          var uf = findUserField(form, pw);
+          send({
+            passwordSubmitted: {
+              host: location.hostname || '',
+              username: uf ? (uf.value || '').trim() : '',
+              password: pw.value
+            }
+          });
+        } catch(err) {}
+      }, true);
+      window.__darkOnionFillLogin = function(user, pass) {
+        var pw = document.activeElement && document.activeElement.type === 'password'
+          ? document.activeElement
+          : document.querySelector('input[type="password"]');
+        if (!pw) return false;
+        var root = pw.form || document;
+        var uf = findUserField(root, pw);
+        if (uf && user) setNativeValue(uf, user);
+        setNativeValue(pw, pass || '');
+        return true;
+      };
+    })();
+    """
 
     static let trackerCounterScriptSource: String = """
     (function() {

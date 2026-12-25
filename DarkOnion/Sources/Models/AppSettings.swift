@@ -7,7 +7,8 @@ final class AppSettings: ObservableObject {
     static let shared = AppSettings()
     private let defaults = UserDefaults.standard
 
-    // MARK: - Language & Disguise
+    // MARK: - Language, Onboarding & Disguise
+    @Published var hasCompletedOnboarding: Bool { didSet { save(hasCompletedOnboarding, "hasCompletedOnboarding") } }
     @Published var language: AppLanguage { didSet { save(language.rawValue, "language") } }
     @Published var disguiseLabel: String { didSet { save(disguiseLabel, "disguiseLabel") } }
 
@@ -22,7 +23,8 @@ final class AppSettings: ObservableObject {
     @Published var customSocksHost: String { didSet { save(customSocksHost, "customSocksHost") } }
     @Published var customSocksPort: String { didSet { save(customSocksPort, "customSocksPort") } }
     @Published var customSocksUsername: String { didSet { save(customSocksUsername, "customSocksUsername") } }
-    @Published var customSocksPassword: String { didSet { save(customSocksPassword, "customSocksPassword") } }
+    @Published var customSocksPassword: String { didSet { KeychainVault.saveString(customSocksPassword, account: "customSocksPassword") } }
+    @Published var offerSavePasswords: Bool { didSet { save(offerSavePasswords, "offerSavePasswords") } }
     @Published var bridgeFeedURL: String { didSet { save(bridgeFeedURL, "bridgeFeedURL") } }
     @Published var autoUpdateBridges: Bool { didSet { save(autoUpdateBridges, "autoUpdateBridges") } }
     @Published var preferObfs4OverWebTunnel: Bool { didSet { save(preferObfs4OverWebTunnel, "preferObfs4OverWebTunnel") } }
@@ -37,7 +39,7 @@ final class AppSettings: ObservableObject {
     @Published var panicShakeEnabled: Bool { didSet { save(panicShakeEnabled, "panicShakeEnabled") } }
     @Published var doubleTapPanicAction: Bool { didSet { save(doubleTapPanicAction, "doubleTapPanicAction") } }
 
-    // MARK: - Vault (porno)
+    // MARK: - Vault (private tabs)
     @Published var vaultName: String { didSet { save(vaultName, "vaultName") } }
     @Published var vaultFaceIDEnabled: Bool { didSet { save(vaultFaceIDEnabled, "vaultFaceIDEnabled") } }
     @Published var vaultAutoLockTimeout: AutoLockTimeout { didSet { save(vaultAutoLockTimeout.rawValue, "vaultAutoLockTimeout") } }
@@ -63,7 +65,7 @@ final class AppSettings: ObservableObject {
         }
     }
 
-    // MARK: - Theme (Light / Dark / OLED), Wallpaper, Gyro & Personalization
+    // MARK: - Theme (Light / Dark / OLED), Wallpaper, Typography & Personalization
     @Published var themeMode: AppThemeMode {
         didSet {
             save(themeMode.rawValue, "themeMode")
@@ -72,6 +74,8 @@ final class AppSettings: ObservableObject {
     }
     @Published var pureOLEDBlack: Bool { didSet { save(pureOLEDBlack, "pureOLEDBlack") } }
     @Published var highContrastText: Bool { didSet { save(highContrastText, "highContrastText") } }
+    @Published var uiFontWeightLevel: Int { didSet { save(uiFontWeightLevel, "uiFontWeightLevel") } }
+    @Published var uiFontScale: Double { didSet { save(uiFontScale, "uiFontScale") } }
     @Published var accentPalette: AppAccentPalette { didSet { save(accentPalette.rawValue, "accentPalette") } }
     @Published var wallpaper: WallpaperOption { didSet { save(wallpaper.rawValue, "wallpaper") } }
     @Published var customWallpaperPath: String { didSet { save(customWallpaperPath, "customWallpaperPath") } }
@@ -85,6 +89,7 @@ final class AppSettings: ObservableObject {
     @Published var reducedMotionOverride: Bool { didSet { save(reducedMotionOverride, "reducedMotionOverride") } }
     @Published var showTorReportCard: Bool { didSet { save(showTorReportCard, "showTorReportCard") } }
     @Published var videoHUDEnabled: Bool { didSet { save(videoHUDEnabled, "videoHUDEnabled") } }
+    @Published var updateCheckViaTor: Bool { didSet { save(updateCheckViaTor, "updateCheckViaTor") } }
 
     // MARK: - Metrics
     @Published var totalBlockedTrackers: Int { didSet { save(totalBlockedTrackers, "totalBlockedTrackers") } }
@@ -92,6 +97,7 @@ final class AppSettings: ObservableObject {
 
     private init() {
         defaults.register(defaults: [
+            "hasCompletedOnboarding": false,
             "language": AppLanguage.ru.rawValue,
             "disguiseLabel": "DarkOnion",
             "torMode": TorMode.auto.rawValue,
@@ -104,7 +110,7 @@ final class AppSettings: ObservableObject {
             "customSocksHost": "127.0.0.1",
             "customSocksPort": "9050",
             "customSocksUsername": "",
-            "customSocksPassword": "",
+            "offerSavePasswords": true,
             "bridgeFeedURL": "",
             "autoUpdateBridges": true,
             "preferObfs4OverWebTunnel": true,
@@ -134,6 +140,8 @@ final class AppSettings: ObservableObject {
             "themeMode": AppThemeMode.oled.rawValue,
             "pureOLEDBlack": true,
             "highContrastText": true,
+            "uiFontWeightLevel": 1,
+            "uiFontScale": 1.0,
             "accentPalette": AppAccentPalette.titanium.rawValue,
             "wallpaper": WallpaperOption.titanium.rawValue,
             "customWallpaperPath": "",
@@ -145,12 +153,14 @@ final class AppSettings: ObservableObject {
             "selectedAppIcon": AlternateIconChoice.obsidian.rawValue,
             "hapticsEnabled": true,
             "reducedMotionOverride": false,
-            "showTorReportCard": true,
+            "showTorReportCard": false,
             "videoHUDEnabled": true,
+            "updateCheckViaTor": false,
             "totalBlockedTrackers": 0,
             "totalBlockedRedirects": 0
         ])
 
+        hasCompletedOnboarding = defaults.bool(forKey: "hasCompletedOnboarding")
         language = AppLanguage(rawValue: defaults.string(forKey: "language") ?? "") ?? .ru
         disguiseLabel = defaults.string(forKey: "disguiseLabel") ?? "DarkOnion"
         torMode = TorMode(rawValue: defaults.string(forKey: "torMode") ?? "") ?? .auto
@@ -163,7 +173,16 @@ final class AppSettings: ObservableObject {
         customSocksHost = defaults.string(forKey: "customSocksHost") ?? "127.0.0.1"
         customSocksPort = defaults.string(forKey: "customSocksPort") ?? "9050"
         customSocksUsername = defaults.string(forKey: "customSocksUsername") ?? ""
-        customSocksPassword = defaults.string(forKey: "customSocksPassword") ?? ""
+        let legacySocksPass = defaults.string(forKey: "customSocksPassword") ?? ""
+        let storedSocksPass = KeychainVault.loadString(account: "customSocksPassword")
+        if storedSocksPass.isEmpty && !legacySocksPass.isEmpty {
+            KeychainVault.saveString(legacySocksPass, account: "customSocksPassword")
+            customSocksPassword = legacySocksPass
+        } else {
+            customSocksPassword = storedSocksPass
+        }
+        defaults.removeObject(forKey: "customSocksPassword")
+        offerSavePasswords = defaults.bool(forKey: "offerSavePasswords")
         bridgeFeedURL = defaults.string(forKey: "bridgeFeedURL") ?? ""
         autoUpdateBridges = defaults.bool(forKey: "autoUpdateBridges")
         preferObfs4OverWebTunnel = defaults.bool(forKey: "preferObfs4OverWebTunnel")
@@ -204,6 +223,9 @@ final class AppSettings: ObservableObject {
         themeMode = AppThemeMode(rawValue: defaults.string(forKey: "themeMode") ?? "") ?? .oled
         pureOLEDBlack = (themeMode == .oled)
         highContrastText = defaults.bool(forKey: "highContrastText")
+        uiFontWeightLevel = min(2, max(0, defaults.integer(forKey: "uiFontWeightLevel")))
+        let storedScale = defaults.double(forKey: "uiFontScale")
+        uiFontScale = storedScale >= 0.85 && storedScale <= 1.25 ? storedScale : 1.0
         accentPalette = AppAccentPalette(rawValue: defaults.string(forKey: "accentPalette") ?? "") ?? .titanium
         wallpaper = WallpaperOption(rawValue: defaults.string(forKey: "wallpaper") ?? "") ?? .titanium
         customWallpaperPath = defaults.string(forKey: "customWallpaperPath") ?? ""
@@ -217,13 +239,30 @@ final class AppSettings: ObservableObject {
         reducedMotionOverride = defaults.bool(forKey: "reducedMotionOverride")
         showTorReportCard = defaults.bool(forKey: "showTorReportCard")
         videoHUDEnabled = defaults.bool(forKey: "videoHUDEnabled")
+        updateCheckViaTor = defaults.bool(forKey: "updateCheckViaTor")
         totalBlockedTrackers = defaults.integer(forKey: "totalBlockedTrackers")
         totalBlockedRedirects = defaults.integer(forKey: "totalBlockedRedirects")
+    }
+
+    var uiFontWeightTitle: String {
+        switch uiFontWeightLevel {
+        case 0: return L10n.t("Тонкий", "Light")
+        case 2: return L10n.t("Полужирный", "Semibold")
+        default: return L10n.t("Обычный", "Regular")
+        }
+    }
+
+    func scaledUIFontSize(_ base: CGFloat) -> CGFloat {
+        base * CGFloat(max(0.90, min(1.20, uiFontScale)))
     }
 
     var contentBlockerEnabled: Bool {
         get { adBlockMode != .off }
         set { adBlockMode = newValue ? .premium : .off }
+    }
+
+    var neutralVaultLabel: String {
+        L10n.t("Приватная папка", "Private Folder")
     }
 
     var effectiveVaultName: String {

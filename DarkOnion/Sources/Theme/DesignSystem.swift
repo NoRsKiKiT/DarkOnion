@@ -75,6 +75,168 @@ enum ThemePalette {
     static var colorScheme: ColorScheme {
         isLight ? .light : .dark
     }
+
+    static func uiWeight(base: Font.Weight = .regular) -> Font.Weight {
+        let level = AppSettings.shared.uiFontWeightLevel
+        switch level {
+        case 0:
+            switch base {
+            case .bold, .heavy, .black: return .semibold
+            case .semibold: return .medium
+            case .medium: return .regular
+            default: return .light
+            }
+        case 2:
+            switch base {
+            case .ultraLight, .thin, .light: return .regular
+            case .regular: return .medium
+            case .medium: return .semibold
+            case .semibold: return .bold
+            default: return base
+            }
+        default:
+            return base
+        }
+    }
+
+    static func uiFont(_ size: CGFloat, weight: Font.Weight = .regular, design: Font.Design = .default) -> Font {
+        .system(size: AppSettings.shared.scaledUIFontSize(size), weight: uiWeight(base: weight), design: design)
+    }
+}
+
+// MARK: - Live Mini-iPhone Personalization Preview
+
+struct LiveThemeMiniPreview: View {
+    @ObservedObject var settings: AppSettings
+    @ObservedObject private var wpCache = WallpaperImageCache.shared
+
+    var body: some View {
+        let isLight = settings.themeMode == .light
+        let fg: Color = isLight ? .black : .white
+        let secondary: Color = isLight ? Color(hex: "4B5563") : Color(hex: "B8BCC8")
+        let cardBg: Color = isLight ? Color.white.opacity(0.76) : Color.black.opacity(settings.glassOpacity * 0.65)
+        let borderCol: Color = isLight ? Color.black.opacity(0.10) : Color.white.opacity(0.18)
+
+        HStack {
+            Spacer()
+            ZStack {
+                if settings.wallpaper == .customPhoto,
+                   !settings.customWallpaperPath.isEmpty,
+                   let img = WallpaperImageCache.shared.image(forPath: settings.customWallpaperPath) {
+                    Image(uiImage: img).resizable().scaledToFill()
+                } else if settings.wallpaper != .pureBlack {
+                    Image(settings.wallpaper.rawValue).resizable().scaledToFill()
+                } else {
+                    ThemePalette.background(mode: settings.themeMode)
+                }
+
+                LinearGradient(
+                    colors: isLight
+                        ? [Color.white.opacity(0.28), Color.clear, Color.white.opacity(0.32)]
+                        : [Color.black.opacity(0.30), Color.black.opacity(0.12), Color.black.opacity(0.45)],
+                    startPoint: .top, endPoint: .bottom
+                )
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text(settings.effectiveDisguiseLabel)
+                            .font(ThemePalette.uiFont(14, weight: .bold))
+                            .foregroundStyle(fg)
+                        Spacer()
+                        Circle().fill(cardBg).frame(width: 18, height: 18)
+                            .overlay(Image(systemName: "gearshape").font(.system(size: 9)).foregroundStyle(fg.opacity(0.8)))
+                    }
+
+                    HStack(spacing: 8) {
+                        let swatches: [Color] = switch settings.themeMode {
+                        case .light: [Color(hex: "E05A33"), Color.white, Color(hex: "ECF1F7"), Color(hex: "F2F2F7")]
+                        case .dark: [Color(hex: "DE5833"), Color(hex: "222228"), Color(hex: "233346"), Color(hex: "2A2A31")]
+                        case .oled: [Color(hex: "1B1412"), Color(hex: "121214"), Color(hex: "111A24"), Color(hex: "141417")]
+                        }
+                        ForEach(Array(swatches.enumerated()), id: \.offset) { _, c in
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(c)
+                                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.10), lineWidth: 0.6))
+                                .frame(width: 26, height: 26)
+                        }
+                    }
+
+                    HStack(spacing: 6) {
+                        Circle().fill(ThemePalette.online).frame(width: 6, height: 6)
+                        Text("42 мс • obfs4")
+                            .font(ThemePalette.uiFont(10.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(fg)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(cardBg))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(borderCol, lineWidth: 0.7))
+
+                    Spacer()
+
+                    HStack {
+                        Spacer()
+                        Text(L10n.t("Запрос или .onion", "Search or .onion"))
+                            .font(ThemePalette.uiFont(9.5, weight: .medium))
+                            .foregroundStyle(secondary)
+                        Spacer()
+                    }
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(cardBg))
+                    .overlay(Capsule().strokeBorder(borderCol, lineWidth: 0.7))
+                }
+                .padding(12)
+            }
+            .frame(width: 158, height: 214)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(settings.accentPalette.color.opacity(0.45), lineWidth: 1.4))
+            .shadow(color: .black.opacity(isLight ? 0.14 : 0.50), radius: 14, y: 8)
+            .animation(.spring(response: 0.28, dampingFraction: 0.85), value: settings.themeMode)
+            .animation(.spring(response: 0.28, dampingFraction: 0.85), value: settings.wallpaper)
+            .animation(.spring(response: 0.28, dampingFraction: 0.85), value: settings.uiFontWeightLevel)
+            .animation(.spring(response: 0.28, dampingFraction: 0.85), value: settings.uiFontScale)
+            Spacer()
+        }
+        .padding(.vertical, 8)
+    }
+}
+
+// MARK: - In-Memory Custom Wallpaper Cache (Eliminates 30fps Disk Decode Jank)
+
+@MainActor
+final class WallpaperImageCache: ObservableObject {
+    static let shared = WallpaperImageCache()
+    @Published private(set) var cachedImage: UIImage?
+    private var cachedPath: String = ""
+    private var loadingPath: String = ""
+
+    private init() {}
+
+    func image(forPath path: String) -> UIImage? {
+        guard !path.isEmpty else {
+            cachedImage = nil
+            cachedPath = ""
+            return nil
+        }
+        if path == cachedPath, let img = cachedImage {
+            return img
+        }
+        if path != loadingPath {
+            loadingPath = path
+            DispatchQueue.global(qos: .userInitiated).async {
+                let decoded = UIImage(contentsOfFile: path)
+                let prepared = decoded?.preparingForDisplay() ?? decoded
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.loadingPath == path else { return }
+                    self.cachedPath = path
+                    self.cachedImage = prepared
+                    self.loadingPath = ""
+                }
+            }
+        }
+        return path == cachedPath ? cachedImage : nil
+    }
 }
 
 // MARK: - Adaptive Device Metrics (iPhone 12 mini -> 17 Pro Max & iPad)
@@ -97,17 +259,23 @@ struct DeviceMetrics {
     var titleFontSize: CGFloat { isPad ? 38 : (isCompact ? 29 : 33) }
 }
 
-// MARK: - Haptics & Motion
+// MARK: - Haptics & Motion (Cached Generators for Zero Tap Overhead)
 
 @MainActor
 enum Haptics {
-    static func light() { guard AppSettings.shared.hapticsEnabled else { return }; UIImpactFeedbackGenerator(style: .light).impactOccurred() }
-    static func medium() { guard AppSettings.shared.hapticsEnabled else { return }; UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
-    static func soft() { guard AppSettings.shared.hapticsEnabled else { return }; UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
-    static func selection() { guard AppSettings.shared.hapticsEnabled else { return }; UISelectionFeedbackGenerator().selectionChanged() }
-    static func success() { guard AppSettings.shared.hapticsEnabled else { return }; UINotificationFeedbackGenerator().notificationOccurred(.success) }
-    static func warning() { guard AppSettings.shared.hapticsEnabled else { return }; UINotificationFeedbackGenerator().notificationOccurred(.warning) }
-    static func error() { guard AppSettings.shared.hapticsEnabled else { return }; UINotificationFeedbackGenerator().notificationOccurred(.error) }
+    private static let lightGen = UIImpactFeedbackGenerator(style: .light)
+    private static let mediumGen = UIImpactFeedbackGenerator(style: .medium)
+    private static let softGen = UIImpactFeedbackGenerator(style: .soft)
+    private static let selectGen = UISelectionFeedbackGenerator()
+    private static let notifyGen = UINotificationFeedbackGenerator()
+
+    static func light() { guard AppSettings.shared.hapticsEnabled else { return }; lightGen.impactOccurred() }
+    static func medium() { guard AppSettings.shared.hapticsEnabled else { return }; mediumGen.impactOccurred() }
+    static func soft() { guard AppSettings.shared.hapticsEnabled else { return }; softGen.impactOccurred() }
+    static func selection() { guard AppSettings.shared.hapticsEnabled else { return }; selectGen.selectionChanged() }
+    static func success() { guard AppSettings.shared.hapticsEnabled else { return }; notifyGen.notificationOccurred(.success) }
+    static func warning() { guard AppSettings.shared.hapticsEnabled else { return }; notifyGen.notificationOccurred(.warning) }
+    static func error() { guard AppSettings.shared.hapticsEnabled else { return }; notifyGen.notificationOccurred(.error) }
 }
 
 enum Motion {
@@ -165,28 +333,52 @@ struct LiquidGlassBackground<S: InsettableShape>: View {
     }
 }
 
-// MARK: - Telegram Squircle Icon
+// MARK: - Theme-Adaptive Minimalist iOS / Telegram Settings Icon (Light / Dark / OLED)
 
 struct TelegramSquircleIcon: View {
     let symbol: String
     let colors: [Color]
-    var size: CGFloat = 31
+    var size: CGFloat = 30
+    @ObservedObject private var settings = AppSettings.shared
 
     var body: some View {
-        let corner = size * 0.255
+        let corner = size * 0.235
+        let base = colors.first ?? Color(hex: "0A84FF")
+        let palette = adaptiveColors(for: base, mode: settings.themeMode)
         ZStack {
             RoundedRectangle(cornerRadius: corner, style: .continuous)
-                .fill(LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom))
-            RoundedRectangle(cornerRadius: corner, style: .continuous)
-                .fill(LinearGradient(colors: [Color.white.opacity(0.26), Color.clear], startPoint: .top, endPoint: .center))
-            RoundedRectangle(cornerRadius: corner, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5)
+                .fill(palette.bg)
             Image(systemName: symbol)
-                .font(.system(size: size * 0.50, weight: .semibold))
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.22), radius: 1, y: 0.5)
+                .font(.system(size: size * 0.50, weight: .medium))
+                .foregroundStyle(palette.fg)
+            if palette.border != .clear {
+                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                    .strokeBorder(palette.border, lineWidth: 0.6)
+            }
         }
         .frame(width: size, height: size)
+        .animation(.easeOut(duration: 0.2), value: settings.themeMode)
+    }
+
+    private func adaptiveColors(for base: Color, mode: AppThemeMode) -> (bg: Color, fg: Color, border: Color) {
+        let ui = UIColor(base)
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        ui.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        switch mode {
+        case .light:
+            return (base, .white, .clear)
+        case .dark:
+            let bg = Color(hue: Double(h), saturation: Double(min(1, s * 0.88)), brightness: Double(max(0.32, min(0.76, b * 0.82))))
+            return (bg, Color.white.opacity(0.96), Color.white.opacity(0.08))
+        case .oled:
+            if s < 0.14 {
+                return (Color(hex: "1B1B1F"), Color(hex: "D1D1D6"), Color.white.opacity(0.10))
+            }
+            let bg = Color(hue: Double(h), saturation: Double(min(0.68, s * 0.72)), brightness: 0.19)
+            let fg = Color(hue: Double(h), saturation: Double(min(0.72, s * 0.78)), brightness: 0.98)
+            let bdr = fg.opacity(0.18)
+            return (bg, fg, bdr)
+        }
     }
 }
 
@@ -204,43 +396,39 @@ struct OnionShieldGlyph: View {
         let fg: Color = isLight ? Color(hex: "1C1C1E") : .white
         ZStack(alignment: .bottomTrailing) {
             ZStack {
-                Image(systemName: "shield.fill")
-                    .font(.system(size: size, weight: .medium))
-                    .foregroundStyle(fg.opacity(0.14))
                 Image(systemName: "shield")
-                    .font(.system(size: size, weight: .medium))
+                    .font(.system(size: size, weight: .regular))
                     .foregroundStyle(fg.opacity(0.92))
                 Canvas { ctx, canvasSize in
                     let w = canvasSize.width, h = canvasSize.height
                     let cx = w / 2, cy = h * 0.53
-                    for scale in [0.95, 0.62, 0.30] {
+                    for scale in [0.92, 0.56] {
                         var path = Path()
-                        let rw = w * 0.24 * scale
-                        let topY = cy - h * 0.24 * scale
-                        let botY = cy + h * 0.20 * scale
+                        let rw = w * 0.23 * scale
+                        let topY = cy - h * 0.22 * scale
+                        let botY = cy + h * 0.19 * scale
                         path.move(to: CGPoint(x: cx, y: topY))
-                        path.addCurve(to: CGPoint(x: cx, y: botY), control1: CGPoint(x: cx + rw * 1.45, y: cy - h * 0.04 * scale), control2: CGPoint(x: cx + rw * 1.25, y: botY))
-                        path.addCurve(to: CGPoint(x: cx, y: topY), control1: CGPoint(x: cx - rw * 1.25, y: botY), control2: CGPoint(x: cx - rw * 1.45, y: cy - h * 0.04 * scale))
-                        ctx.stroke(path, with: .color(fg.opacity(scale > 0.5 ? 0.92 : 0.72)), lineWidth: max(0.8, size * 0.055))
+                        path.addCurve(to: CGPoint(x: cx, y: botY), control1: CGPoint(x: cx + rw * 1.4, y: cy - h * 0.04 * scale), control2: CGPoint(x: cx + rw * 1.2, y: botY))
+                        path.addCurve(to: CGPoint(x: cx, y: topY), control1: CGPoint(x: cx - rw * 1.2, y: botY), control2: CGPoint(x: cx - rw * 1.4, y: cy - h * 0.04 * scale))
+                        ctx.stroke(path, with: .color(fg.opacity(scale > 0.7 ? 0.90 : 0.65)), lineWidth: max(0.85, size * 0.052))
                     }
                 }
                 .frame(width: size * 0.9, height: size * 0.9)
             }
             if let statusColor {
                 ZStack {
-                    if pulsing {
+                    if pulsing && !AppSettings.shared.reducedMotionOverride {
                         Circle()
-                            .fill(statusColor.opacity(0.45))
+                            .fill(statusColor.opacity(0.42))
                             .frame(width: max(10, size * 0.52), height: max(10, size * 0.52))
-                            .scaleEffect(pulse ? 1.45 : 0.85)
-                            .opacity(pulse ? 0.0 : 0.8)
+                            .scaleEffect(pulse ? 1.42 : 0.85)
+                            .opacity(pulse ? 0.0 : 0.75)
                             .animation(.easeOut(duration: 1.4).repeatForever(autoreverses: false), value: pulse)
                     }
                     Circle()
                         .fill(statusColor)
-                        .frame(width: max(6, size * 0.32), height: max(6, size * 0.32))
-                        .overlay(Circle().stroke(isLight ? Color.white : Color.black.opacity(0.85), lineWidth: 1.2))
-                        .shadow(color: statusColor.opacity(0.75), radius: 3)
+                        .frame(width: max(6, size * 0.30), height: max(6, size * 0.30))
+                        .overlay(Circle().stroke(isLight ? Color.white : Color.black, lineWidth: 1.2))
                 }
                 .offset(x: 2, y: 2)
                 .onAppear { pulse = pulsing }
@@ -251,98 +439,130 @@ struct OnionShieldGlyph: View {
     }
 }
 
-// MARK: - Search Engine Brand Icons
+// MARK: - Theme-Adaptive Minimalist Start Page Icons (Light / Dark / OLED)
 
 struct FavoriteBrandIcon: View {
     let item: FavoriteItem
     let size: CGFloat
+    @ObservedObject private var settings = AppSettings.shared
 
     var body: some View {
-        let corner = size * 0.245
+        let mode = settings.themeMode
+        let isLight = mode == .light
+        let corner = size * 0.23
+        let subtleBorder: Color = switch mode {
+        case .light: Color.black.opacity(0.07)
+        case .dark: Color.white.opacity(0.09)
+        case .oled: Color.white.opacity(0.10)
+        }
         Group {
             switch item.engineKey {
             case SearchEngine.duckDuckGoOnion.rawValue:
-                Image("IconDuckDuckGo").resizable().scaledToFill()
+                let tileFill: Color = mode == .oled ? Color(hex: "1B1412") : Color(hex: mode == .light ? "E05A33" : "DE5833")
+                let duckColor: Color = mode == .oled ? Color(hex: "FF784E") : .white
+                let beakColor: Color = mode == .oled ? Color(hex: "FFD166") : Color(hex: "F6C244")
+                let eyeColor: Color = mode == .oled ? Color(hex: "1B1412") : tileFill
+                let border: Color = mode == .oled ? Color(hex: "FF784E").opacity(0.20) : .clear
+                flatTile(fill: tileFill, corner: corner, border: border) {
+                    Canvas { ctx, s in
+                        let w = s.width, h = s.height
+                        var duck = Path()
+                        duck.move(to: CGPoint(x: w * 0.32, y: h * 0.70))
+                        duck.addCurve(to: CGPoint(x: w * 0.52, y: h * 0.28), control1: CGPoint(x: w * 0.28, y: h * 0.48), control2: CGPoint(x: w * 0.36, y: h * 0.28))
+                        duck.addCurve(to: CGPoint(x: w * 0.65, y: h * 0.43), control1: CGPoint(x: w * 0.62, y: h * 0.28), control2: CGPoint(x: w * 0.66, y: h * 0.36))
+                        duck.addCurve(to: CGPoint(x: w * 0.59, y: h * 0.70), control1: CGPoint(x: w * 0.58, y: h * 0.49), control2: CGPoint(x: w * 0.60, y: h * 0.60))
+                        duck.closeSubpath()
+                        ctx.fill(duck, with: .color(duckColor))
+                        var beak = Path()
+                        beak.move(to: CGPoint(x: w * 0.60, y: h * 0.40))
+                        beak.addLine(to: CGPoint(x: w * 0.77, y: h * 0.43))
+                        beak.addCurve(to: CGPoint(x: w * 0.59, y: h * 0.48), control1: CGPoint(x: w * 0.75, y: h * 0.49), control2: CGPoint(x: w * 0.64, y: h * 0.49))
+                        beak.closeSubpath()
+                        ctx.fill(beak, with: .color(beakColor))
+                        ctx.fill(Path(ellipseIn: CGRect(x: w * 0.51, y: h * 0.355, width: w * 0.055, height: w * 0.055)), with: .color(eyeColor))
+                    }
                     .frame(width: size, height: size)
-                    .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-                    .overlay(glossOverlay(corner: corner, intensity: 0.14))
+                }
             case SearchEngine.torch.rawValue:
-                squircleBase(colors: [Color(hex: "2B2B31"), Color(hex: "0D0D10")], corner: corner) {
-                    Image(systemName: "flame.fill")
-                        .font(.system(size: size * 0.50, weight: .semibold))
-                        .foregroundStyle(LinearGradient(colors: [Color(hex: "F3EAD8"), Color(hex: "A89E8B")], startPoint: .top, endPoint: .bottom))
+                let fill: Color = switch mode { case .light: .white; case .dark: Color(hex: "222228"); case .oled: Color(hex: "121214") }
+                let fg: Color = mode == .light ? Color(hex: "1C1C1E") : Color(hex: "F2F2F7")
+                flatTile(fill: fill, corner: corner, border: subtleBorder) {
+                    Image(systemName: "flame")
+                        .font(.system(size: size * 0.43, weight: .regular))
+                        .foregroundStyle(fg)
                 }
             case SearchEngine.ahmia.rawValue:
-                squircleBase(colors: [Color(hex: "3D546D"), Color(hex: "1B2736")], corner: corner) {
+                let fill: Color = switch mode { case .light: Color(hex: "ECF1F7"); case .dark: Color(hex: "233346"); case .oled: Color(hex: "111A24") }
+                let ring1: Color = switch mode { case .light: Color(hex: "1E3A5F"); case .dark: .white.opacity(0.90); case .oled: Color(hex: "93C5FD") }
+                let ring2: Color = switch mode { case .light: Color(hex: "5C7694"); case .dark: .white.opacity(0.50); case .oled: Color(hex: "60A5FA").opacity(0.55) }
+                let dot: Color = mode == .light ? Color(hex: "007AFF") : Color(hex: "64D2FF")
+                flatTile(fill: fill, corner: corner, border: mode == .oled ? Color(hex: "60A5FA").opacity(0.18) : subtleBorder) {
                     Canvas { ctx, s in
                         let c = CGPoint(x: s.width / 2, y: s.height / 2)
-                        let r = min(s.width, s.height) * 0.36
-                        for f in [1.0, 0.68, 0.38] {
-                            let rect = CGRect(x: c.x - r * f, y: c.y - r * f, width: r * 2 * f, height: r * 2 * f)
-                            ctx.stroke(Path(ellipseIn: rect), with: .color(.white.opacity(f == 1 ? 0.90 : 0.62)), lineWidth: size * 0.032)
-                        }
-                        var sweep = Path()
-                        sweep.move(to: c)
-                        sweep.addArc(center: c, radius: r, startAngle: .degrees(-78), endAngle: .degrees(-24), clockwise: false)
-                        sweep.closeSubpath()
-                        ctx.fill(sweep, with: .color(.white.opacity(0.32)))
-                        ctx.fill(Path(ellipseIn: CGRect(x: c.x + r * 0.36 - 3, y: c.y - r * 0.42 - 3, width: 6, height: 6)), with: .color(.white))
+                        let r = min(s.width, s.height) * 0.30
+                        ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)), with: .color(ring1), lineWidth: max(1.3, size * 0.028))
+                        let r2 = r * 0.56
+                        ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r2, y: c.y - r2, width: r2 * 2, height: r2 * 2)), with: .color(ring2), lineWidth: max(1.1, size * 0.024))
+                        ctx.fill(Path(ellipseIn: CGRect(x: c.x + r * 0.58 - 2.6, y: c.y - r * 0.58 - 2.6, width: 5.2, height: 5.2)), with: .color(dot))
                     }
                     .frame(width: size, height: size)
                 }
             case SearchEngine.haystak.rawValue:
-                squircleBase(colors: [Color(hex: "2A2D34"), Color(hex: "121418")], corner: corner) {
-                    Image(systemName: "square.stack.3d.up.fill")
-                        .font(.system(size: size * 0.44, weight: .medium))
-                        .foregroundStyle(LinearGradient(colors: [.white.opacity(0.96), Color(hex: "9CA3AF")], startPoint: .top, endPoint: .bottom))
-                        .overlay {
-                            Image(systemName: "magnifyingglass")
-                                .font(.system(size: size * 0.21, weight: .bold))
-                                .foregroundStyle(Color(hex: "121418"))
-                                .offset(y: -size * 0.09)
-                        }
+                let fill: Color = switch mode { case .light: Color(hex: "F2F2F7"); case .dark: Color(hex: "2A2A31"); case .oled: Color(hex: "141417") }
+                let fg: Color = mode == .light ? Color(hex: "2C2C2E") : Color(hex: "E5E5EA")
+                flatTile(fill: fill, corner: corner, border: subtleBorder) {
+                    Image(systemName: "square.stack.3d.up")
+                        .font(.system(size: size * 0.41, weight: .regular))
+                        .foregroundStyle(fg)
                 }
             case SearchEngine.brave.rawValue:
-                squircleBase(colors: [Color(hex: "57242A"), Color(hex: "261013")], corner: corner) {
-                    Image(systemName: "shield.lefthalf.filled")
-                        .font(.system(size: size * 0.48, weight: .semibold))
-                        .foregroundStyle(LinearGradient(colors: [.white, Color(hex: "E5B5BA")], startPoint: .top, endPoint: .bottom))
+                let fill: Color = switch mode { case .light: Color(hex: "FCECEC"); case .dark: Color(hex: "421F25"); case .oled: Color(hex: "201013") }
+                let fg: Color = switch mode { case .light: Color(hex: "9F1D2B"); case .dark: Color(hex: "F5D0D4"); case .oled: Color(hex: "F87171") }
+                flatTile(fill: fill, corner: corner, border: mode == .oled ? Color(hex: "F87171").opacity(0.18) : subtleBorder) {
+                    Image(systemName: "shield")
+                        .font(.system(size: size * 0.42, weight: .regular))
+                        .foregroundStyle(fg)
                 }
             case SearchEngine.wikipedia.rawValue:
-                squircleBase(colors: [Color(hex: "7B7F87"), Color(hex: "3B3E44")], corner: corner) {
-                    Text("W").font(.system(size: size * 0.54, weight: .medium, design: .serif)).foregroundStyle(.white)
+                let fill: Color = switch mode { case .light: .white; case .dark: Color(hex: "38383E"); case .oled: Color(hex: "161618") }
+                let fg: Color = mode == .light ? Color(hex: "1C1C1E") : .white
+                flatTile(fill: fill, corner: corner, border: subtleBorder) {
+                    Text("W")
+                        .font(.system(size: size * 0.48, weight: .regular, design: .serif))
+                        .foregroundStyle(fg)
                 }
             default:
-                let baseColor = Color(hex: item.accentHex)
-                squircleBase(colors: [baseColor.opacity(0.92), baseColor.opacity(0.45)], corner: corner) {
+                let base = Color(hex: item.accentHex)
+                let fill: Color = mode == .oled ? Color(hex: "18181C") : base
+                let fg: Color = mode == .oled ? base : .white
+                let bdr: Color = mode == .oled ? base.opacity(0.24) : .clear
+                flatTile(fill: fill, corner: corner, border: bdr) {
                     if item.iconSymbol == "globe" {
                         let initial = String(item.title.trimmingCharacters(in: .whitespaces).prefix(1)).uppercased()
-                        Text(initial.isEmpty ? "D" : initial).font(.system(size: size * 0.46, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                        Text(initial.isEmpty ? "D" : initial)
+                            .font(.system(size: size * 0.44, weight: .semibold, design: .rounded))
+                            .foregroundStyle(fg)
                     } else {
-                        Image(systemName: item.iconSymbol).font(.system(size: size * 0.44, weight: .semibold)).foregroundStyle(.white)
+                        Image(systemName: item.iconSymbol)
+                            .font(.system(size: size * 0.40, weight: .medium))
+                            .foregroundStyle(fg)
                     }
                 }
             }
         }
-        .shadow(color: .black.opacity(AppSettings.shared.themeMode == .light ? 0.16 : 0.42), radius: 10, x: 0, y: 6)
+        .shadow(color: .black.opacity(isLight ? 0.08 : (mode == .dark ? 0.22 : 0.0)), radius: isLight ? 6 : 4, x: 0, y: 2)
+        .animation(.easeOut(duration: 0.2), value: mode)
     }
 
-    private func squircleBase<Content: View>(colors: [Color], corner: CGFloat, @ViewBuilder content: () -> Content) -> some View {
+    private func flatTile<Content: View>(fill: Color, corner: CGFloat, border: Color, @ViewBuilder content: () -> Content) -> some View {
         ZStack {
-            RoundedRectangle(cornerRadius: corner, style: .continuous).fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .fill(fill)
             content()
-            glossOverlay(corner: corner, intensity: 0.20)
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .strokeBorder(border, lineWidth: 0.6)
         }
         .frame(width: size, height: size)
-    }
-
-    private func glossOverlay(corner: CGFloat, intensity: Double) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: corner, style: .continuous)
-                .fill(LinearGradient(colors: [Color.white.opacity(intensity), Color.clear, Color.black.opacity(0.18)], startPoint: .top, endPoint: .bottom))
-            RoundedRectangle(cornerRadius: corner, style: .continuous)
-                .strokeBorder(LinearGradient(colors: [Color.white.opacity(0.28), Color.white.opacity(0.06), Color.white.opacity(0.14)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.7)
-        }
     }
 }
 
@@ -384,6 +604,7 @@ struct LatencySparkline: View {
 struct WallpaperBackdrop: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var parallax = MotionParallaxManager.shared
+    @ObservedObject private var wpCache = WallpaperImageCache.shared
 
     var body: some View {
         let isLight = settings.themeMode == .light
@@ -391,7 +612,7 @@ struct WallpaperBackdrop: View {
             ThemePalette.background(mode: settings.themeMode).ignoresSafeArea()
             if settings.wallpaper == .customPhoto,
                !settings.customWallpaperPath.isEmpty,
-               let uiImg = UIImage(contentsOfFile: settings.customWallpaperPath) {
+               let uiImg = wpCache.image(forPath: settings.customWallpaperPath) {
                 Image(uiImage: uiImg)
                     .resizable()
                     .scaledToFill()

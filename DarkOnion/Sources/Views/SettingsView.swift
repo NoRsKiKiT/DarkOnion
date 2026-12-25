@@ -8,196 +8,230 @@ struct SettingsView: View {
     @ObservedObject var browser: BrowserStore
     @Environment(\.dismiss) private var dismiss
 
-    @State private var searchText = ""
     @State private var showTorModal = false
     @State private var showBridgesModal = false
+    @State private var showUpdatesSheet = false
+    @State private var showDiagnosticsSheet = false
     @State private var showWipeConfirm = false
     @State private var showFullWipeConfirm = false
     @State private var selectedPhotoItem: PhotosPickerItem?
-
-    private func matches(_ text: String) -> Bool {
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return q.isEmpty || text.lowercased().contains(q)
-    }
+    @ObservedObject private var updateChecker = UpdateCheckerService.shared
+    @ObservedObject private var archive = OfflineArchiveManager.shared
 
     private var rowBg: Color { ThemePalette.surface(mode: settings.themeMode) }
     private var bg: Color { ThemePalette.background(mode: settings.themeMode) }
     private var textPrimary: Color { ThemePalette.primaryText(highContrast: settings.highContrastText) }
+    private var textSecondary: Color { ThemePalette.secondaryText(highContrast: settings.highContrastText) }
+
+    private var torStatusLine: String {
+        if tor.phase.isConnected {
+            let vpn = tor.isExternalVPNActive ? " • VPN" : ""
+            return "\(settings.torMode.shortLabel) • \(tor.currentLatencyMs) мс\(vpn)"
+        }
+        return tor.isExternalVPNActive ? L10n.t("VPN активен • Tor выкл", "VPN active • Tor off") : tor.phase.statusText
+    }
 
     var body: some View {
         NavigationStack {
             List {
-                if matches("tor onion мосты пинг vpn сеть прокси socks5 dynamic island") {
-                    Section(L10n.t("СЕТЬ И ПОДКЛЮЧЕНИЕ", "NETWORK & CONNECTIVITY")) {
-                        Button { showTorModal = true } label: {
-                            settingsRow("shield.lefthalf.filled", [Color(hex: "9333EA"), Color(hex: "581C87")],
-                                        L10n.t("Tor и сеть Onion", "Tor & Onion Network"), nil,
-                                        tor.phase.isConnected ? "\(settings.torMode.shortLabel) • \(tor.currentLatencyMs) мс" : tor.phase.statusText)
+                // Compact Telegram-style App Header
+                Section {
+                    Button {
+                        Haptics.light()
+                        showTorModal = true
+                    } label: {
+                        HStack(spacing: 14) {
+                            Image(settings.selectedAppIcon.previewAsset)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 54, height: 54)
+                                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.7))
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(settings.effectiveDisguiseLabel)
+                                    .font(ThemePalette.uiFont(19, weight: .semibold))
+                                    .foregroundStyle(textPrimary)
+                                HStack(spacing: 6) {
+                                    Circle()
+                                        .fill(tor.phase.isConnected ? ThemePalette.online : (tor.isExternalVPNActive ? Color(hex: "0A84FF") : textSecondary.opacity(0.6)))
+                                        .frame(width: 7, height: 7)
+                                    Text(torStatusLine)
+                                        .font(ThemePalette.uiFont(13))
+                                        .foregroundStyle(textSecondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.secondary.opacity(0.55))
                         }
-                        .listRowBackground(rowBg)
-
-                        Button { showBridgesModal = true } label: {
-                            settingsRow("antenna.radiowaves.left.and.right", [Color(hex: "38BDF8"), Color(hex: "0284C7")],
-                                        L10n.t("Мосты и тест пинга", "Bridges & Ping Test"), nil,
-                                        "\(bridgeStore.bridges.count) шт.")
-                        }
-                        .listRowBackground(rowBg)
-
-                        NavigationLink { vpnSettingsSubmenu } label: {
-                            settingsRow("checkmark.shield.fill", [Color(hex: "34D399"), Color(hex: "059669")],
-                                        L10n.t("Совместимость с VPN", "VPN Compatibility"), nil,
-                                        tor.isExternalVPNActive ? L10n.t("Активен", "Active") : L10n.t("Ожидание", "Idle"), showChevron: false)
-                        }
-                        .listRowBackground(rowBg)
+                        .padding(.vertical, 4)
                     }
+                    .listRowBackground(rowBg)
                 }
 
-                if matches("основные поиск язык русский english вкладки porno face id приватность реклама adblock cookie баннер") {
-                    Section(L10n.t("БРАУЗЕР И ПРИВАТНОСТЬ", "BROWSER & PRIVACY")) {
-                        NavigationLink { generalSettingsSubmenu } label: {
-                            settingsRow("globe", [Color(hex: "3B82F6"), Color(hex: "1D4ED8")],
-                                        L10n.t("Основные", "General"),
-                                        L10n.t("Язык, поиск, жесты, видео HUD", "Language, search, gestures, video"),
-                                        settings.language.title, showChevron: false)
-                        }
-                        .listRowBackground(rowBg)
-
-                        NavigationLink { vaultSettingsSubmenu } label: {
-                            settingsRow("faceid", [Color(hex: "FB923C"), Color(hex: "C2410C")],
-                                        L10n.t("Папка \(settings.effectiveVaultName)", "Vault \(settings.effectiveVaultName)"), nil,
-                                        settings.vaultFaceIDEnabled ? "Face ID" : L10n.t("Открыто", "Open"), showChevron: false)
-                        }
-                        .listRowBackground(rowBg)
-
-                        NavigationLink { privacySettingsSubmenu } label: {
-                            settingsRow("hand.raised.fill", [Color(hex: "F87171"), Color(hex: "B91C1C")],
-                                        L10n.t("Приватность и AdBlock", "Privacy & AdBlock"),
-                                        L10n.t("Реклама Premium, cookies, анти-редирект", "Premium adblock, cookies, redirects"),
-                                        settings.adBlockMode.title, showChevron: false)
-                        }
-                        .listRowBackground(rowBg)
+                // Group 1: Network (compact, Telegram-style)
+                Section {
+                    Button { showTorModal = true } label: {
+                        compactRow("shield.lefthalf.filled", Color(hex: "7C5CBF"),
+                                   L10n.t("Tor и сеть", "Tor & Network"),
+                                   tor.phase.isConnected ? "\(tor.currentLatencyMs) мс" : tor.phase.statusText)
                     }
+                    .listRowBackground(rowBg)
+
+                    Button { showBridgesModal = true } label: {
+                        compactRow("antenna.radiowaves.left.and.right", Color(hex: "0A84FF"),
+                                   L10n.t("Мосты и пинг", "Bridges & Ping"),
+                                   "\(bridgeStore.bridges.count)")
+                    }
+                    .listRowBackground(rowBg)
                 }
 
-                if matches("светлая темная oled черный тема обои фото стекло параллакс иконки маскировка калькулятор заметки паника") {
-                    Section(L10n.t("ПЕРСОНАЛИЗАЦИЯ", "PERSONALIZATION")) {
-                        NavigationLink { themeSubmenu } label: {
-                            settingsRow("paintpalette.fill", [Color(hex: "C084FC"), Color(hex: "6366F1")],
-                                        L10n.t("Тема: Светлая / Тёмная / OLED", "Theme: Light / Dark / OLED"), nil,
-                                        settings.themeMode.title, showChevron: false)
-                        }
-                        .listRowBackground(rowBg)
-
-                        NavigationLink { wallpaperSettingsSubmenu } label: {
-                            settingsRow("photo.fill", [Color(hex: "2DD4BF"), Color(hex: "0F766E")],
-                                        L10n.t("Обои, фото и стекло", "Wallpapers & Glass"), nil,
-                                        settings.wallpaper.title, showChevron: false)
-                        }
-                        .listRowBackground(rowBg)
-
-                        NavigationLink { appIconSettingsSubmenu } label: {
-                            settingsRow("square.grid.2x2.fill", [Color(hex: "FBBF24"), Color(hex: "D97706")],
-                                        L10n.t("Иконка, маскировка и жесты", "Icon, Disguise & Gestures"), nil,
-                                        settings.selectedAppIcon.title, showChevron: false)
-                        }
-                        .listRowBackground(rowBg)
+                // Group 2: Core Browser, Security & Privacy
+                Section {
+                    NavigationLink { generalSettingsSubmenu } label: {
+                        compactRow("globe", Color(hex: "5E5CE6"),
+                                   L10n.t("Основные", "General"),
+                                   settings.language.title, showChevron: false)
                     }
+                    .listRowBackground(rowBg)
+
+                    Button {
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { browser.showPasswordManager = true }
+                    } label: {
+                        compactRow("key.fill", Color(hex: "0A84FF"),
+                                   L10n.t("Пароли", "Passwords"),
+                                   "Face ID")
+                    }
+                    .listRowBackground(rowBg)
+
+                    NavigationLink { privacySettingsSubmenu } label: {
+                        compactRow("hand.raised.fill", Color(hex: "E5484D"),
+                                   L10n.t("Приватность и AdBlock", "Privacy & AdBlock"),
+                                   settings.adBlockMode.title, showChevron: false)
+                    }
+                    .listRowBackground(rowBg)
+
+                    NavigationLink { vaultSettingsSubmenu } label: {
+                        compactRow("faceid", Color(hex: "FF9500"),
+                                   settings.neutralVaultLabel,
+                                   settings.vaultFaceIDEnabled ? "Face ID" : L10n.t("Открыто", "Open"), showChevron: false)
+                    }
+                    .listRowBackground(rowBg)
                 }
 
-                Section(L10n.t("ДАННЫЕ И ДИАГНОСТИКА", "DATA & DIAGNOSTICS")) {
+                // Group 3: Personalization (Theme + Font + App Icon + Wallpapers all in one place)
+                Section {
+                    NavigationLink { personalizationSubmenu } label: {
+                        compactRow("paintpalette.fill", Color(hex: "9B51E0"),
+                                   L10n.t("Персонализация", "Personalization"),
+                                   "\(settings.themeMode.title) • \(settings.selectedAppIcon.title)", showChevron: false)
+                    }
+                    .listRowBackground(rowBg)
+                }
+
+                // Group 4: Storage & Updates
+                Section {
                     Button {
                         dismiss()
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { browser.showOfflineArchive = true }
                     } label: {
-                        settingsRow("tray.full.fill", [Color(hex: "6366F1"), Color(hex: "4338CA")],
-                                    L10n.t("Оффлайн-архив", "Offline Archive"), nil,
-                                    "\(OfflineArchiveManager.shared.items.count)")
+                        compactRow("tray.full.fill", Color(hex: "0EA5A4"),
+                                   L10n.t("Оффлайн-архив", "Offline Archive"),
+                                   "\(archive.items.count)")
                     }
                     .listRowBackground(rowBg)
 
-                    NavigationLink { DiagnosticsView(tor: tor, bridgeStore: bridgeStore, settings: settings) } label: {
-                        settingsRow("stethoscope", [Color(hex: "64748B"), Color(hex: "334155")],
-                                    L10n.t("Диагностика DarkOnion", "Diagnostics"), nil, "v1.1", showChevron: false)
+                    Button { showUpdatesSheet = true } label: {
+                        compactRow("arrow.down.app.fill", Color(hex: "30B866"),
+                                   L10n.t("Обновления GitHub", "GitHub Updates"),
+                                   updateChecker.hasUpdateBadge ? L10n.t("Новое", "New") : "V 1.0",
+                                   valueAccent: updateChecker.hasUpdateBadge)
                     }
                     .listRowBackground(rowBg)
                 }
 
                 Section {
-                    HStack {
-                        Spacer()
-                        Text("DarkOnion iOS v1.1 • Tor 0.4.9.18 + PT")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                        Spacer()
+                    Button {
+                        showDiagnosticsSheet = true
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Text("DarkOnion V 1.0 • \(L10n.t("Диагностика", "Diagnostics"))")
+                                .font(ThemePalette.uiFont(12))
+                                .foregroundStyle(textSecondary)
+                            Spacer()
+                        }
                     }
                     .listRowBackground(Color.clear)
                 }
             }
             .listStyle(.insetGrouped)
+            .listSectionSpacing(.compact)
             .scrollContentBackground(.hidden)
             .background(bg.ignoresSafeArea())
-            .searchable(text: $searchText, prompt: L10n.t("Поиск по настройкам", "Search settings"))
             .navigationTitle(L10n.t("Настройки", "Settings"))
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(L10n.t("Готово", "Done")) { dismiss() }.fontWeight(.semibold).foregroundStyle(textPrimary)
+                    Button(L10n.t("Готово", "Done")) { dismiss() }
+                        .fontWeight(.semibold)
+                        .foregroundStyle(textPrimary)
                 }
             }
             .sheet(isPresented: $showTorModal) { TorControlSheet(tor: tor, bridgeStore: bridgeStore, settings: settings, browser: browser) }
             .sheet(isPresented: $showBridgesModal) { BridgesView(bridgeStore: bridgeStore, tor: tor, settings: settings) }
+            .sheet(isPresented: $showUpdatesSheet) { GitHubUpdatesSheet(settings: settings, tor: tor, checker: updateChecker) }
+            .sheet(isPresented: $showDiagnosticsSheet) {
+                NavigationStack {
+                    DiagnosticsView(tor: tor, bridgeStore: bridgeStore, settings: settings)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button(L10n.t("Готово", "Done")) { showDiagnosticsSheet = false }
+                            }
+                        }
+                }
+                .preferredColorScheme(ThemePalette.colorScheme)
+            }
         }
         .preferredColorScheme(ThemePalette.colorScheme)
     }
 
-    private func settingsRow(_ symbol: String, _ colors: [Color], _ title: String, _ subtitle: String?, _ value: String?, showChevron: Bool = true) -> some View {
-        HStack(spacing: 13) {
-            TelegramSquircleIcon(symbol: symbol, colors: colors, size: 32)
-            VStack(alignment: .leading, spacing: 1.5) {
-                Text(title).font(.system(size: 15.5, weight: .medium)).foregroundStyle(textPrimary).lineLimit(1)
-                if let subtitle {
-                    Text(subtitle).font(.system(size: 12)).foregroundStyle(ThemePalette.secondaryText(highContrast: settings.highContrastText)).lineLimit(1)
-                }
-            }
+    private func compactRow(_ symbol: String, _ color: Color, _ title: String, _ value: String?, showChevron: Bool = true, valueAccent: Bool = false) -> some View {
+        HStack(spacing: 12) {
+            TelegramSquircleIcon(symbol: symbol, colors: [color], size: 28)
+            Text(title)
+                .font(ThemePalette.uiFont(15.5, weight: .regular))
+                .foregroundStyle(textPrimary)
+                .lineLimit(1)
             Spacer(minLength: 8)
             if let value {
-                Text(value).font(.system(size: 13.5)).foregroundStyle(ThemePalette.secondaryText(highContrast: settings.highContrastText)).lineLimit(1)
+                if valueAccent {
+                    Text(value)
+                        .font(ThemePalette.uiFont(11, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2.5)
+                        .background(Capsule().fill(Color(hex: "30B866")))
+                } else {
+                    Text(value)
+                        .font(ThemePalette.uiFont(14))
+                        .foregroundStyle(textSecondary)
+                        .lineLimit(1)
+                }
             }
             if showChevron {
-                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary.opacity(0.6))
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary.opacity(0.5))
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 1)
     }
 
     // MARK: - Submenus
-
-    private var vpnSettingsSubmenu: some View {
-        Form {
-            Section(L10n.t("Состояние и отказоустойчивость", "Status & Failover")) {
-                HStack {
-                    Text(L10n.t("Внешний VPN", "External VPN"))
-                    Spacer()
-                    Text(tor.isExternalVPNActive ? L10n.t("Обнаружен", "Detected") : L10n.t("Нет", "No"))
-                        .foregroundStyle(tor.isExternalVPNActive ? ThemePalette.online : .secondary)
-                }.listRowBackground(rowBg)
-                HStack {
-                    Text(L10n.t("Текущая сеть", "Network"))
-                    Spacer()
-                    Text(tor.currentNetworkKind.title).foregroundStyle(.secondary)
-                }.listRowBackground(rowBg)
-                Toggle(L10n.t("Автоподключение Tor при запуске", "Auto-connect Tor on launch"), isOn: $settings.autoConnectTor).listRowBackground(rowBg)
-                Toggle(L10n.t("Авто-смена моста при обрыве (15с)", "Auto-failover bridge on stall"), isOn: $settings.autoFailoverBridges).listRowBackground(rowBg)
-                Toggle(L10n.t("Live Activity / Dynamic Island", "Live Activity / Dynamic Island"), isOn: $settings.liveActivityEnabled).listRowBackground(rowBg)
-                Toggle(L10n.t("Kill-Switch (строго через Tor)", "Kill-Switch (fail-closed)"), isOn: $settings.failClosedKillSwitch).listRowBackground(rowBg)
-            }
-            Section(L10n.t("Исключить страны выхода", "Exclude Exit Countries")) {
-                TextField("RU, BY, CN", text: $settings.excludeCountries)
-                    .autocorrectionDisabled().textInputAutocapitalization(.characters).listRowBackground(rowBg)
-            }
-        }
-        .scrollContentBackground(.hidden).background(bg.ignoresSafeArea())
-        .navigationTitle(L10n.t("VPN и Tor", "VPN & Tor"))
-    }
 
     private var generalSettingsSubmenu: some View {
         Form {
@@ -210,6 +244,20 @@ struct SettingsView: View {
                 Picker(L10n.t("Поисковик", "Engine"), selection: $settings.defaultSearchEngine) {
                     ForEach(SearchEngine.allCases) { eng in Text("\(eng.title) \(eng.isOnion ? "(.onion)" : "")").tag(eng) }
                 }.listRowBackground(rowBg)
+            }
+            Section(L10n.t("Сеть и VPN", "Network & VPN")) {
+                HStack {
+                    Text(L10n.t("Внешний VPN", "External VPN"))
+                    Spacer()
+                    Text(tor.isExternalVPNActive ? L10n.t("Активен", "Active") : L10n.t("Нет", "No"))
+                        .foregroundStyle(tor.isExternalVPNActive ? ThemePalette.online : .secondary)
+                }.listRowBackground(rowBg)
+                Toggle(L10n.t("Автоподключение Tor при запуске", "Auto-connect Tor on launch"), isOn: $settings.autoConnectTor).listRowBackground(rowBg)
+                Toggle(L10n.t("Авто-смена моста при обрыве (15с)", "Auto-failover bridge on stall"), isOn: $settings.autoFailoverBridges).listRowBackground(rowBg)
+                Toggle(L10n.t("Live Activity / Dynamic Island", "Live Activity / Dynamic Island"), isOn: $settings.liveActivityEnabled).listRowBackground(rowBg)
+                Toggle(L10n.t("Kill-Switch (строго через Tor)", "Kill-Switch (fail-closed)"), isOn: $settings.failClosedKillSwitch).listRowBackground(rowBg)
+                TextField(L10n.t("Исключить страны выхода (RU, BY)", "Exclude exit countries"), text: $settings.excludeCountries)
+                    .autocorrectionDisabled().textInputAutocapitalization(.characters).listRowBackground(rowBg)
             }
             Section(L10n.t("Поведение браузера", "Browser")) {
                 Toggle(L10n.t("Видео плеер HUD (±10с, скорость, PiP)", "Video HUD (±10s, speed, PiP)"), isOn: $settings.videoHUDEnabled).listRowBackground(rowBg)
@@ -238,7 +286,7 @@ struct SettingsView: View {
                 }.listRowBackground(rowBg)
                 Toggle(L10n.t("Размывать экран в списке приложений", "Blur in App Switcher"), isOn: $settings.appSwitcherPrivacyBlur).listRowBackground(rowBg)
             }
-            Section(L10n.t("Комиксы и видео", "Comics & Videos")) {
+            Section(L10n.t("Вид вкладок", "Tab Layout")) {
                 Picker(L10n.t("Вид", "Layout"), selection: $settings.vaultViewStyle) {
                     ForEach(VaultViewStyle.allCases) { v in Text(v.title).tag(v) }
                 }.listRowBackground(rowBg)
@@ -246,13 +294,13 @@ struct SettingsView: View {
                 Toggle(L10n.t("Размывать миниатюры", "Blur previews"), isOn: $settings.vaultBlurPreviews).listRowBackground(rowBg)
             }
             Section {
-                Button(L10n.t("Очистить cookies папки", "Clear vault cookies"), role: .destructive) {
+                Button(L10n.t("Очистить cookies папки", "Clear folder cookies"), role: .destructive) {
                     Task { await browser.wipeVaultCookiesOnly() }
                 }.listRowBackground(rowBg)
             }
         }
         .scrollContentBackground(.hidden).background(bg.ignoresSafeArea())
-        .navigationTitle(settings.effectiveVaultName)
+        .navigationTitle(settings.neutralVaultLabel)
     }
 
     private var privacySettingsSubmenu: some View {
@@ -261,7 +309,7 @@ struct SettingsView: View {
                 Picker(L10n.t("Блокировщик рекламы", "Ad Blocker"), selection: $settings.adBlockMode) {
                     ForEach(AdBlockMode.allCases) { m in Text(m.title).tag(m) }
                 }.listRowBackground(rowBg)
-                Text(settings.adBlockMode.description).font(.system(size: 12)).foregroundStyle(.secondary).listRowBackground(rowBg)
+                Text(settings.adBlockMode.description).font(ThemePalette.uiFont(12)).foregroundStyle(.secondary).listRowBackground(rowBg)
                 Toggle(L10n.t("Анти-редирект (блокировать авто-вкладки)", "Anti-Redirect (block ad tabs)"), isOn: $settings.antiRedirectEnabled).listRowBackground(rowBg)
                 HStack {
                     Text(L10n.t("Заблокировано редиректов", "Blocked redirects"))
@@ -284,7 +332,7 @@ struct SettingsView: View {
             }
             Section(L10n.t("Очистка", "Wipe")) {
                 Button(L10n.t("Очистить кэш, cookies и историю", "Clear cache, cookies & history"), role: .destructive) { showWipeConfirm = true }.listRowBackground(rowBg)
-                Button(L10n.t("Полный сброс (с папкой \(settings.effectiveVaultName))", "Full wipe (with vault)"), role: .destructive) { showFullWipeConfirm = true }.listRowBackground(rowBg)
+                Button(L10n.t("Полный сброс (с приватной папкой)", "Full wipe (with Private Folder)"), role: .destructive) { showFullWipeConfirm = true }.listRowBackground(rowBg)
             }
         }
         .scrollContentBackground(.hidden).background(bg.ignoresSafeArea())
@@ -299,9 +347,14 @@ struct SettingsView: View {
         }
     }
 
-    private var themeSubmenu: some View {
+    private var personalizationSubmenu: some View {
         Form {
-            Section(L10n.t("Режим оформления", "Appearance Mode")) {
+            Section {
+                LiveThemeMiniPreview(settings: settings)
+                    .listRowBackground(Color.clear)
+            }
+
+            Section(L10n.t("Тема и иконки", "Theme & Adaptive Icons")) {
                 Picker(L10n.t("Тема", "Theme"), selection: $settings.themeMode) {
                     ForEach(AppThemeMode.allCases) { m in
                         Label(m.title, systemImage: m.systemImage).tag(m)
@@ -311,26 +364,104 @@ struct SettingsView: View {
                 .listRowBackground(rowBg)
                 Toggle(L10n.t("Высококонтрастный текст", "High-contrast text"), isOn: $settings.highContrastText).listRowBackground(rowBg)
                 Toggle(L10n.t("Тёмный OLED CSS на сайтах", "Force dark CSS on sites"), isOn: $settings.forceDarkWebsites).listRowBackground(rowBg)
-                VStack(alignment: .leading) {
-                    Text("\(L10n.t("Затемнение страниц", "Dimmer")): \(Int(settings.comicBrightnessDimmer * 100))%").font(.system(size: 13.5))
+            }
+
+            Section(L10n.t("Иконка приложения", "App Icon")) {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 14) {
+                    ForEach(AlternateIconChoice.allCases) { choice in
+                        let active = settings.selectedAppIcon == choice
+                        Button {
+                            Haptics.selection()
+                            settings.applyAlternateIcon(choice)
+                        } label: {
+                            VStack(spacing: 6) {
+                                ZStack(alignment: .topTrailing) {
+                                    Image(choice.previewAsset)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(width: 58, height: 58)
+                                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                                .strokeBorder(active ? Color(hex: "0A84FF") : ThemePalette.hairline(), lineWidth: active ? 2.2 : 0.7)
+                                        )
+                                    if active {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.system(size: 16))
+                                            .foregroundStyle(.white, Color(hex: "0A84FF"))
+                                            .offset(x: 4, y: -4)
+                                    }
+                                }
+                                Text(choice.title)
+                                    .font(ThemePalette.uiFont(11, weight: active ? .semibold : .regular))
+                                    .foregroundStyle(textPrimary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 6)
+                .listRowBackground(rowBg)
+                TextField(L10n.t("Заголовок маскировки", "Disguise title"), text: $settings.disguiseLabel)
+                    .listRowBackground(rowBg)
+            }
+
+            Section(L10n.t("Обои", "Wallpapers")) {
+                NavigationLink { wallpaperSettingsSubmenu } label: {
+                    compactRow("photo.fill", Color(hex: "0EA5A4"),
+                               L10n.t("Обои, фото и стекло", "Wallpapers & Glass"),
+                               settings.wallpaper.title, showChevron: false)
+                }
+                .listRowBackground(rowBg)
+            }
+
+            Section(L10n.t("Шрифт интерфейса и стекло", "UI Font & Glass")) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(L10n.t("Толщина шрифта", "Font Weight")).font(ThemePalette.uiFont(14))
+                        Spacer()
+                        Text(settings.uiFontWeightTitle).font(ThemePalette.uiFont(13, weight: .semibold)).foregroundStyle(ThemePalette.online)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { Double(settings.uiFontWeightLevel) },
+                            set: { settings.uiFontWeightLevel = Int($0.rounded()) }
+                        ),
+                        in: 0...2,
+                        step: 1
+                    )
+                }.listRowBackground(rowBg)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(L10n.t("Масштаб текста UI", "UI Text Scale")).font(ThemePalette.uiFont(14))
+                        Spacer()
+                        Text("\(Int((settings.uiFontScale * 100).rounded()))%").font(.system(size: 13, weight: .semibold, design: .monospaced)).foregroundStyle(ThemePalette.online)
+                    }
+                    Slider(value: $settings.uiFontScale, in: 0.90...1.20, step: 0.05)
+                }.listRowBackground(rowBg)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(L10n.t("Плотность стекла", "Glass Tint")): \(Int(settings.glassOpacity * 100))%").font(ThemePalette.uiFont(14))
+                    Slider(value: $settings.glassOpacity, in: 0.25...0.92)
+                }.listRowBackground(rowBg)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(L10n.t("Затемнение страниц", "Page Dimmer")): \(Int(settings.comicBrightnessDimmer * 100))%").font(ThemePalette.uiFont(14))
                     Slider(value: $settings.comicBrightnessDimmer, in: 0...0.6)
                 }.listRowBackground(rowBg)
             }
-            Section(L10n.t("Акцент", "Accent")) {
-                ForEach(AppAccentPalette.allCases) { accent in
-                    Button { Haptics.selection(); settings.accentPalette = accent } label: {
-                        HStack {
-                            Circle().fill(accent.color).frame(width: 22, height: 22)
-                            Text(accent.title).foregroundStyle(textPrimary)
-                            Spacer()
-                            if settings.accentPalette == accent { Image(systemName: "checkmark").foregroundStyle(accent.color) }
-                        }
-                    }.listRowBackground(rowBg)
-                }
+
+            Section(L10n.t("Жест паники и отклик", "Panic Shake & Motion")) {
+                Toggle(L10n.t("Встряхнуть iPhone → паника", "Shake iPhone → panic"), isOn: $settings.panicShakeEnabled).listRowBackground(rowBg)
+                Toggle(L10n.t("Двойной тап по шапке → паника", "Double-tap header → panic"), isOn: $settings.doubleTapPanicAction).listRowBackground(rowBg)
+                Toggle(L10n.t("Тактильный отклик (Haptics)", "Haptics"), isOn: $settings.hapticsEnabled).listRowBackground(rowBg)
+                Toggle(L10n.t("Ускоренные анимации", "Reduced motion"), isOn: $settings.reducedMotionOverride).listRowBackground(rowBg)
             }
         }
         .scrollContentBackground(.hidden).background(bg.ignoresSafeArea())
-        .navigationTitle(L10n.t("Тема", "Theme"))
+        .navigationTitle(L10n.t("Персонализация", "Personalization"))
     }
 
     private var wallpaperSettingsSubmenu: some View {
@@ -338,14 +469,14 @@ struct SettingsView: View {
             VStack(spacing: 16) {
                 PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
                     HStack(spacing: 12) {
-                        TelegramSquircleIcon(symbol: "photo.on.rectangle.angled", colors: [Color(hex: "3B82F6"), Color(hex: "1D4ED8")], size: 32)
+                        TelegramSquircleIcon(symbol: "photo.on.rectangle.angled", colors: [Color(hex: "0A84FF")], size: 28)
                         Text(L10n.t("Выбрать свои обои из Фото", "Pick custom wallpaper from Photos"))
                             .font(.system(size: 15, weight: .semibold)).foregroundStyle(textPrimary)
                         Spacer()
                         Image(systemName: "chevron.right").foregroundStyle(.secondary)
                     }
                     .padding(14)
-                    .background(RoundedRectangle(cornerRadius: 16).fill(rowBg))
+                    .background(RoundedRectangle(cornerRadius: 14).fill(rowBg))
                 }
                 .onChange(of: selectedPhotoItem) { _, item in
                     guard let item else { return }
@@ -374,8 +505,8 @@ struct SettingsView: View {
                                         else { Image(wp.rawValue).resizable().scaledToFill() }
                                     }
                                     .frame(height: 160).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(active ? Color.white : ThemePalette.hairline(), lineWidth: active ? 2.2 : 0.8))
-                                    if active { Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, .black).padding(8) }
+                                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(active ? Color(hex: "0A84FF") : ThemePalette.hairline(), lineWidth: active ? 2.2 : 0.8))
+                                    if active { Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, Color(hex: "0A84FF")).padding(8) }
                                 }
                                 Text(wp.title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(textPrimary)
                                 Text(wp.subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
@@ -395,42 +526,12 @@ struct SettingsView: View {
                         Slider(value: $settings.glassOpacity, in: 0.25...0.92)
                     }
                 }
-                .padding(16).background(RoundedRectangle(cornerRadius: 16).fill(rowBg))
+                .padding(16).background(RoundedRectangle(cornerRadius: 14).fill(rowBg))
             }
             .padding(16)
         }
         .background(bg.ignoresSafeArea())
         .navigationTitle(L10n.t("Обои и стекло", "Wallpapers & Glass"))
-    }
-
-    private var appIconSettingsSubmenu: some View {
-        Form {
-            Section(L10n.t("Иконки (включая маскировку)", "Icons & Disguise")) {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 14) {
-                    ForEach(AlternateIconChoice.allCases) { choice in
-                        let active = settings.selectedAppIcon == choice
-                        Button { Haptics.selection(); settings.applyAlternateIcon(choice) } label: {
-                            VStack(spacing: 6) {
-                                Image(choice.previewAsset).resizable().scaledToFill()
-                                    .frame(width: 62, height: 62).clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(active ? Color.white : ThemePalette.hairline(), lineWidth: active ? 2 : 0.7))
-                                Text(choice.title).font(.system(size: 11.5, weight: active ? .bold : .medium)).foregroundStyle(textPrimary).lineLimit(1)
-                            }
-                        }.buttonStyle(.plain)
-                    }
-                }
-                .padding(.vertical, 6).listRowBackground(rowBg)
-                TextField(L10n.t("Заголовок маскировки", "Disguise title"), text: $settings.disguiseLabel).listRowBackground(rowBg)
-            }
-            Section(L10n.t("Жест паники и отклик", "Panic Shake & Motion")) {
-                Toggle(L10n.t("Встряхнуть iPhone → паника", "Shake iPhone → panic"), isOn: $settings.panicShakeEnabled).listRowBackground(rowBg)
-                Toggle(L10n.t("Двойной тап по шапке → паника", "Double-tap header → panic"), isOn: $settings.doubleTapPanicAction).listRowBackground(rowBg)
-                Toggle(L10n.t("Тактильный отклик (Haptics)", "Haptics"), isOn: $settings.hapticsEnabled).listRowBackground(rowBg)
-                Toggle(L10n.t("Ускоренные анимации", "Reduced motion"), isOn: $settings.reducedMotionOverride).listRowBackground(rowBg)
-            }
-        }
-        .scrollContentBackground(.hidden).background(bg.ignoresSafeArea())
-        .navigationTitle(L10n.t("Иконка и маскировка", "Icons & Disguise"))
     }
 }
 
@@ -442,13 +543,15 @@ private struct DiagnosticsView: View {
     var body: some View {
         List {
             Section(L10n.t("Компоненты", "Components")) {
-                infoRow("DarkOnion", "v1.1.0 (build 2)")
+                infoRow("DarkOnion", "V 1.0 (build 1)")
                 infoRow("Tor", "0.4.9.18 (CTor)")
                 infoRow("Transports", "Lyrebird 0.10.1 / Snowflake 2.15.4")
                 infoRow(L10n.t("Сеть", "Network"), tor.currentNetworkKind.title)
+                infoRow(L10n.t("Внешний VPN", "External VPN"), tor.isExternalVPNActive ? L10n.t("Активен", "Active") : L10n.t("Нет", "No"))
                 infoRow("AdBlock", settings.adBlockMode.title)
                 infoRow(L10n.t("Редиректов блок.", "Redirects blocked"), "\(settings.totalBlockedRedirects)")
                 infoRow(L10n.t("Мостов в базе", "Bridges"), "\(bridgeStore.bridges.count)")
+                infoRow(L10n.t("Шрифт UI", "UI Font"), "\(settings.uiFontWeightTitle) • \(Int((settings.uiFontScale * 100).rounded()))%")
                 infoRow(L10n.t("Экран", "Screen"), "\(Int(UIScreen.main.bounds.width))×\(Int(UIScreen.main.bounds.height)) pt")
             }
         }
@@ -463,5 +566,184 @@ private struct DiagnosticsView: View {
             Spacer()
             Text(v).foregroundStyle(.secondary).font(.system(size: 13.5, design: .monospaced))
         }.listRowBackground(ThemePalette.surface(mode: settings.themeMode))
+    }
+}
+
+private struct GitHubUpdatesSheet: View {
+    @ObservedObject var settings: AppSettings
+    @ObservedObject var tor: TorManager
+    @ObservedObject var checker: UpdateCheckerService
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    private var bg: Color { ThemePalette.background(mode: settings.themeMode) }
+    private var rowBg: Color { ThemePalette.surface(mode: settings.themeMode) }
+    private var textPrimary: Color { ThemePalette.primaryText(highContrast: settings.highContrastText) }
+    private var textSecondary: Color { ThemePalette.secondaryText(highContrast: settings.highContrastText) }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    HStack(spacing: 14) {
+                        TelegramSquircleIcon(symbol: statusSymbol, colors: [statusColor], size: 40)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(statusTitle)
+                                .font(ThemePalette.uiFont(15.5, weight: .semibold))
+                                .foregroundStyle(textPrimary)
+                            Text(statusSubtitle)
+                                .font(ThemePalette.uiFont(12.5))
+                                .foregroundStyle(textSecondary)
+                                .lineLimit(2)
+                        }
+                        Spacer(minLength: 4)
+                        if checker.state == .checking { ProgressView() }
+                    }
+                    .padding(.vertical, 4)
+                    .listRowBackground(rowBg)
+                }
+
+                Section(L10n.t("УСТАНОВЛЕННАЯ СБОРКА", "INSTALLED BUILD")) {
+                    row(L10n.t("Версия", "Version"), "V 1.0")
+                    row(L10n.t("Коммит", "Commit"), checker.installedCommitSHA)
+                    row(L10n.t("Дата сборки", "Build Date"), checker.formattedInstalledBuildDate)
+                }
+
+                if let info = currentInfo {
+                    Section(L10n.t("ПОСЛЕДНИЙ РЕЛИЗ GITHUB", "LATEST GITHUB RELEASE")) {
+                        row(L10n.t("Коммит релиза", "Release Commit"), info.releaseCommitSHA)
+                        row(L10n.t("Размер IPA", "IPA Size"), info.formattedSize)
+                        if !info.releaseNotes.isEmpty {
+                            Text(info.releaseNotes)
+                                .font(ThemePalette.uiFont(12.5))
+                                .foregroundStyle(textSecondary)
+                                .listRowBackground(rowBg)
+                        }
+                        if let ipaURL = info.ipaDownloadURL {
+                            Button {
+                                Haptics.medium()
+                                openURL(ipaURL)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    TelegramSquircleIcon(symbol: "arrow.down.circle.fill", colors: [Color(hex: "30B866")], size: 28)
+                                    Text(L10n.t("Скачать DarkOnion.ipa", "Download DarkOnion.ipa"))
+                                        .font(ThemePalette.uiFont(15, weight: .medium))
+                                        .foregroundStyle(textPrimary)
+                                    Spacer()
+                                    Text(info.formattedSize)
+                                        .font(.system(size: 12.5, design: .monospaced))
+                                        .foregroundStyle(textSecondary)
+                                }
+                            }
+                            .listRowBackground(rowBg)
+                        }
+                        Button { openURL(info.releasePageURL) } label: {
+                            HStack(spacing: 12) {
+                                TelegramSquircleIcon(symbol: "safari.fill", colors: [Color(hex: "0A84FF")], size: 28)
+                                Text(L10n.t("Открыть GitHub Releases", "Open GitHub Releases"))
+                                    .font(ThemePalette.uiFont(15))
+                                    .foregroundStyle(textPrimary)
+                                Spacer()
+                                Image(systemName: "arrow.up.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                            }
+                        }
+                        .listRowBackground(rowBg)
+                    }
+                }
+
+                Section {
+                    Toggle(L10n.t("Проверять через Tor", "Check via Tor"), isOn: $settings.updateCheckViaTor)
+                        .listRowBackground(rowBg)
+                    Button {
+                        Haptics.light()
+                        Task { await checker.checkForUpdates(useTorProxy: settings.updateCheckViaTor) }
+                    } label: {
+                        HStack {
+                            Spacer()
+                            if checker.state == .checking { ProgressView().padding(.trailing, 6) }
+                            Text(L10n.t("Проверить сейчас", "Check Now"))
+                                .font(ThemePalette.uiFont(15.5, weight: .semibold))
+                                .foregroundStyle(Color(hex: "0A84FF"))
+                            Spacer()
+                        }
+                    }
+                    .disabled(checker.state == .checking)
+                    .listRowBackground(rowBg)
+                }
+            }
+            .listStyle(.insetGrouped)
+            .listSectionSpacing(.compact)
+            .scrollContentBackground(.hidden)
+            .background(bg.ignoresSafeArea())
+            .navigationTitle(L10n.t("Обновления", "Updates"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(L10n.t("Готово", "Done")) { dismiss() }
+                        .fontWeight(.semibold)
+                        .foregroundStyle(textPrimary)
+                }
+            }
+            .task {
+                if checker.state == .idle {
+                    await checker.checkForUpdates(useTorProxy: settings.updateCheckViaTor)
+                }
+            }
+        }
+        .preferredColorScheme(ThemePalette.colorScheme)
+    }
+
+    private var currentInfo: GitHubUpdateInfo? {
+        switch checker.state {
+        case .upToDate(let info), .updateAvailable(let info): return info
+        default: return nil
+        }
+    }
+
+    private var statusColor: Color {
+        switch checker.state {
+        case .updateAvailable: return Color(hex: "30B866")
+        case .upToDate: return Color(hex: "0A84FF")
+        case .failed: return Color(hex: "E5484D")
+        default: return Color(hex: "636366")
+        }
+    }
+
+    private var statusSymbol: String {
+        switch checker.state {
+        case .updateAvailable: return "arrow.down.app.fill"
+        case .upToDate: return "checkmark.circle.fill"
+        case .failed: return "exclamationmark.triangle.fill"
+        default: return "arrow.triangle.2.circlepath"
+        }
+    }
+
+    private var statusTitle: String {
+        switch checker.state {
+        case .idle: return L10n.t("Проверка GitHub", "GitHub Check")
+        case .checking: return L10n.t("Проверяю…", "Checking…")
+        case .upToDate: return L10n.t("Свежая сборка", "Up to date")
+        case .updateAvailable: return L10n.t("Доступно обновление V 1.0", "New V 1.0 build")
+        case .failed: return L10n.t("Ошибка проверки", "Check failed")
+        }
+    }
+
+    private var statusSubtitle: String {
+        switch checker.state {
+        case .idle: return checker.ownerRepo
+        case .checking: return checker.ownerRepo
+        case .upToDate(let info): return info.formattedDate
+        case .updateAvailable(let info): return "\(info.releaseCommitSHA) • \(info.formattedSize)"
+        case .failed(let msg): return msg
+        }
+    }
+
+    private func row(_ key: String, _ val: String) -> some View {
+        HStack {
+            Text(key).font(ThemePalette.uiFont(14.5)).foregroundStyle(textPrimary)
+            Spacer()
+            Text(val).font(.system(size: 13.5, design: .monospaced)).foregroundStyle(textSecondary).lineLimit(1)
+        }
+        .listRowBackground(rowBg)
     }
 }
