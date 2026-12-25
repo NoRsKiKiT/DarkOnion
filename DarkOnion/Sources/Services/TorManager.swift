@@ -2,7 +2,7 @@ import Foundation
 import Combine
 import Network
 import Darwin
-import CTor
+@preconcurrency import CTor
 import IPtProxy
 
 private final class TransportEventProxy: NSObject, IPtProxyOnTransportEventsProtocol {
@@ -71,9 +71,11 @@ final class TorManager: ObservableObject {
             }
             let host = Self.makeNWHost(settings.customSocksHost.trimmingCharacters(in: .whitespaces))
             let endpoint = NWEndpoint.hostPort(host: host, port: NWEndpoint.Port(integerLiteral: port))
-            var cfg = ProxyConfiguration(socksv5Proxy: endpoint)
+            let cfg = ProxyConfiguration(socksv5Proxy: endpoint)
             if !settings.customSocksUsername.isEmpty || !settings.customSocksPassword.isEmpty {
-                cfg.applyCredential(username: settings.customSocksUsername, password: settings.customSocksPassword)
+                var mutableCfg = cfg
+                mutableCfg.applyCredential(username: settings.customSocksUsername, password: settings.customSocksPassword)
+                return mutableCfg
             }
             return cfg
 
@@ -245,7 +247,7 @@ final class TorManager: ObservableObject {
         config.geoipFile = Bundle.main.url(forResource: "geoip", withExtension: nil)
         config.geoip6File = Bundle.main.url(forResource: "geoip6", withExtension: nil)
 
-        let options = config.options
+        let options = config.options ?? NSMutableDictionary()
         options.setObject("auto", forKey: "SocksPort" as NSString)
         options.setObject("0", forKey: "DNSPort" as NSString)
         options.setObject("1", forKey: "HardwareAccel" as NSString)
@@ -334,7 +336,7 @@ final class TorManager: ObservableObject {
 
         config.options = options
         if !extraArgs.isEmpty {
-            let currentArgs = config.arguments
+            let currentArgs = config.arguments ?? NSMutableArray()
             currentArgs.addObjects(from: extraArgs)
             config.arguments = currentArgs
         }
@@ -372,9 +374,10 @@ final class TorManager: ObservableObject {
         let controller = TorController(controlPortFile: controlPortFile)
         torController = controller
 
-        var connError: NSError?
-        guard controller.connect(&connError) else {
-            let msg = connError?.localizedDescription ?? "Не удалось подключиться к control-порту"
+        do {
+            try controller.connect()
+        } catch {
+            let msg = error.localizedDescription
             phase = .error(msg)
             appendLog(msg)
             Haptics.error()

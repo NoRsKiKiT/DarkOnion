@@ -237,7 +237,7 @@ struct WebViewContainer: UIViewRepresentable {
         }
 
         @objc func handlePullToRefresh(_ sender: UIRefreshControl) {
-            Haptics.light()
+            Task { @MainActor in Haptics.light() }
             parent.store.reloadCommand?()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                 sender.endRefreshing()
@@ -380,7 +380,7 @@ struct WebViewContainer: UIViewRepresentable {
                 }
                 let copy = UIAction(title: "Скопировать ссылку", image: UIImage(systemName: "doc.on.doc")) { _ in
                     UIPasteboard.general.string = linkURL.absoluteString
-                    Haptics.light()
+                    Task { @MainActor in Haptics.light() }
                 }
                 return UIMenu(title: linkURL.host ?? "Ссылка", children: [openTab, openVault, copy])
             }

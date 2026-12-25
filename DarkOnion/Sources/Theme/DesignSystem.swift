@@ -109,6 +109,7 @@ struct DeviceMetrics {
 
 // MARK: - Haptics Helper
 
+@MainActor
 enum Haptics {
     static func light() {
         guard AppSettings.shared.hapticsEnabled else { return }

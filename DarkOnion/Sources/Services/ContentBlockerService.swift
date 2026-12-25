@@ -11,7 +11,7 @@ final class ContentBlockerService {
 
     func loadRuleList() async -> WKContentRuleList? {
         if let compiledRuleList { return compiledRuleList }
-        let store = WKContentRuleListStore.default()
+        guard let store = WKContentRuleListStore.default() else { return nil }
         if let existing = try? await store.contentRuleList(forIdentifier: ruleIdentifier) {
             self.compiledRuleList = existing
             return existing
