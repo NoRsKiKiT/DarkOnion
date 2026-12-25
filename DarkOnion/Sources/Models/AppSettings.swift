@@ -220,8 +220,9 @@ final class AppSettings: ObservableObject {
             sitePreferences = [:]
         }
 
-        themeMode = AppThemeMode(rawValue: defaults.string(forKey: "themeMode") ?? "") ?? .oled
-        pureOLEDBlack = (themeMode == .oled)
+        let resolvedThemeMode = AppThemeMode(rawValue: defaults.string(forKey: "themeMode") ?? "") ?? .oled
+        themeMode = resolvedThemeMode
+        pureOLEDBlack = (resolvedThemeMode == .oled)
         highContrastText = defaults.bool(forKey: "highContrastText")
         uiFontWeightLevel = min(2, max(0, defaults.integer(forKey: "uiFontWeightLevel")))
         let storedScale = defaults.double(forKey: "uiFontScale")
