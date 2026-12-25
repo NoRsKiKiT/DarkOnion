@@ -308,32 +308,7 @@ struct OCRTranslatorSheet: View {
 
                             if showTranslatedOverlay && hasBlocks {
                                 ForEach(store.ocrBlocks) { block in
-                                    let b = block.boundingBox
-                                    // Vision origin is bottom-left; SwiftUI origin is top-left
-                                    let boxW = max(24, b.width * fit.width)
-                                    let boxH = max(14, b.height * fit.height)
-                                    let cx = fit.minX + b.midX * fit.width
-                                    let cy = fit.minY + (1.0 - b.midY) * fit.height
-                                    let isTranslated = (block.translatedText?.isEmpty == false)
-                                    Text(block.displayText)
-                                        .font(.system(size: max(9, min(20, boxH * 0.72)), weight: .semibold))
-                                        .foregroundStyle(isTranslated ? Color.white : Color.white.opacity(0.95))
-                                        .multilineTextAlignment(.center)
-                                        .lineLimit(3)
-                                        .minimumScaleFactor(0.42)
-                                        .padding(.horizontal, 3)
-                                        .padding(.vertical, 1)
-                                        .frame(width: boxW + 6, height: boxH + 4)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                                .fill(isTranslated ? Color.black.opacity(0.84) : Color(hex: "0A84FF").opacity(0.32))
-                                        )
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                                .strokeBorder(isTranslated ? Color.white.opacity(0.18) : Color(hex: "0A84FF").opacity(0.75), lineWidth: isTranslated ? 0.5 : 0.8)
-                                        )
-                                        .position(x: cx, y: cy)
-                                        .animation(.easeInOut(duration: 0.22), value: block.translatedText)
+                                    ocrOverlayBadge(for: block, fit: fit)
                                 }
                             }
                         }
@@ -448,6 +423,34 @@ struct OCRTranslatorSheet: View {
                 translationTrigger += 1
             }
         }
+    }
+
+    private func ocrOverlayBadge(for block: OCRTextBlock, fit: CGRect) -> some View {
+        let b: CGRect = block.boundingBox
+        // Vision origin is bottom-left; SwiftUI origin is top-left
+        let boxW: CGFloat = max(24, b.width * fit.width)
+        let boxH: CGFloat = max(14, b.height * fit.height)
+        let cx: CGFloat = fit.minX + b.midX * fit.width
+        let cy: CGFloat = fit.minY + (1.0 - b.midY) * fit.height
+        let isTranslated: Bool = !(block.translatedText ?? "").isEmpty
+        let fontSize: CGFloat = max(9, min(20, boxH * 0.72))
+        let fillColor: Color = isTranslated ? Color.black.opacity(0.84) : Color(hex: "0A84FF").opacity(0.32)
+        let strokeColor: Color = isTranslated ? Color.white.opacity(0.18) : Color(hex: "0A84FF").opacity(0.75)
+        let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
+
+        return Text(block.displayText)
+            .font(.system(size: fontSize, weight: .semibold))
+            .foregroundStyle(isTranslated ? Color.white : Color.white.opacity(0.95))
+            .multilineTextAlignment(.center)
+            .lineLimit(3)
+            .minimumScaleFactor(0.42)
+            .padding(.horizontal, 3)
+            .padding(.vertical, 1)
+            .frame(width: boxW + 6, height: boxH + 4)
+            .background(shape.fill(fillColor))
+            .overlay(shape.strokeBorder(strokeColor, lineWidth: isTranslated ? 0.5 : 0.8))
+            .position(x: cx, y: cy)
+            .animation(.easeInOut(duration: 0.22), value: block.translatedText)
     }
 
     private static func aspectFitRect(for imageSize: CGSize, in containerSize: CGSize) -> CGRect {

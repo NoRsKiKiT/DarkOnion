@@ -205,7 +205,7 @@ final class TorManager: ObservableObject {
 
         // Tor.framework enforces a single TORThread per process via NSAssert(_thread == nil).
         // Never create a second TorThread — reconfigure the live Tor engine via ControlPort SETCONF instead.
-        if TorThread.activeThread != nil || torThread != nil {
+        if TorThread.active != nil || torThread != nil {
             await reconfigureRunningTor(attemptID: attemptID, useBridges: useBridges, settings: settings, torDir: torDir, ptDir: ptDir)
             return
         }
@@ -303,7 +303,11 @@ final class TorManager: ObservableObject {
         let controlFile = activeControlPortFile ?? torDir.appendingPathComponent("controlport")
         let cookieURL = torDir.appendingPathComponent("control_auth_cookie")
 
-        guard let readyCookie = (activeCookie.flatMap { $0.count >= 32 ? $0 : nil }) ?? await waitForControlFiles(controlPortFile: controlFile, cookieURL: cookieURL, attemptID: attemptID, timeoutSeconds: 12.0) else {
+        var readyCookieCandidate: Data? = activeCookie.flatMap { $0.count >= 32 ? $0 : nil }
+        if readyCookieCandidate == nil {
+            readyCookieCandidate = await waitForControlFiles(controlPortFile: controlFile, cookieURL: cookieURL, attemptID: attemptID, timeoutSeconds: 12.0)
+        }
+        guard let readyCookie = readyCookieCandidate else {
             guard connectAttemptID == attemptID, !Task.isCancelled else { return }
             phase = .error("Не найден control-порт Tor")
             appendLog("Повторный запуск: controlport / cookie недоступны")
@@ -630,7 +634,7 @@ final class TorManager: ObservableObject {
         // Do NOT call torController.disconnect() (it sends SIGNAL SHUTDOWN) or nil torThread!
         // Pausing via DisableNetwork=1 keeps the single process-wide TorThread healthy for instant reconnects.
         if let controller = torController, controller.isConnected, isControllerAuthenticated {
-            controller.setConf(forKey: "DisableNetwork", withValue: "1", completion: nil)
+            controller.setConfs([["key": "DisableNetwork", "value": "1"]], completion: nil)
         }
         stopPTTransports()
     }
