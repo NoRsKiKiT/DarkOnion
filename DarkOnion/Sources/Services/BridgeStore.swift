@@ -454,14 +454,21 @@ final class BridgeStore: ObservableObject {
             let connection = NWConnection(to: endpoint, using: .tcp)
             let start = CFAbsoluteTimeGetCurrent()
             let queue = DispatchQueue(label: "darkonion.bridge.ping.\(UUID().uuidString)")
-            var resumed = false
-            let lock = NSLock()
+            final class OnceState: @unchecked Sendable {
+                private let lock = NSLock()
+                private var resumed = false
+                func claim() -> Bool {
+                    lock.lock()
+                    defer { lock.unlock() }
+                    guard !resumed else { return false }
+                    resumed = true
+                    return true
+                }
+            }
+            let once = OnceState()
 
-            func finish(_ value: Int?) {
-                lock.lock()
-                defer { lock.unlock() }
-                guard !resumed else { return }
-                resumed = true
+            @Sendable func finish(_ value: Int?) {
+                guard once.claim() else { return }
                 connection.cancel()
                 continuation.resume(returning: value)
             }

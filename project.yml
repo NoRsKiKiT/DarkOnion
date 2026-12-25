@@ -23,7 +23,7 @@ settings:
     SUPPORTS_MACCATALYST: NO
     DEAD_CODE_STRIPPING: YES
     SWIFT_STRICT_CONCURRENCY: minimal
-    OTHER_LDFLAGS: "$(inherited) -ObjC"
+    OTHER_LDFLAGS: "$(inherited) -ObjC -lresolv"
 
 packages:
   TorFramework:

@@ -73,9 +73,7 @@ final class TorManager: ObservableObject {
             let endpoint = NWEndpoint.hostPort(host: host, port: NWEndpoint.Port(integerLiteral: port))
             let cfg = ProxyConfiguration(socksv5Proxy: endpoint)
             if !settings.customSocksUsername.isEmpty || !settings.customSocksPassword.isEmpty {
-                var mutableCfg = cfg
-                mutableCfg.applyCredential(username: settings.customSocksUsername, password: settings.customSocksPassword)
-                return mutableCfg
+                cfg.applyCredential(username: settings.customSocksUsername, password: settings.customSocksPassword)
             }
             return cfg
 
