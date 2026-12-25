@@ -36,7 +36,9 @@ jobs:
       - name: Install XcodeGen
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then
-            brew install xcodegen
+            if ! (curl -fsSL "https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip" -o /tmp/xcodegen.zip && unzip -qo /tmp/xcodegen.zip -d /tmp/xcodegen_bin && /tmp/xcodegen_bin/xcodegen/install.sh); then
+              HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+            fi
           fi
           xcodegen --version
 
@@ -55,10 +57,16 @@ jobs:
           /usr/libexec/PlistBuddy -c "Set :DarkOnionBuildDate $BUILD_DATE" DarkOnion/Resources/Info.plist
           echo "Stamped V 1.0 build $SHORT_SHA ($BUILD_DATE)"
 
-      - name: Generate Xcode project
+      - name: Generate Xcode project & verify Info.plists preserved
         run: |
           xcodegen generate
           ls -la DarkOnion.xcodeproj
+          /usr/libexec/PlistBuddy -c "Print :NSFaceIDUsageDescription" DarkOnion/Resources/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :NSPhotoLibraryAddUsageDescription" DarkOnion/Resources/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :DarkOnionBuildCommit" DarkOnion/Resources/Info.plist
+          EXT_ID=$(/usr/libexec/PlistBuddy -c "Print :NSExtension:NSExtensionPointIdentifier" DarkOnionWidgets/Info.plist)
+          echo "Widget NSExtensionPointIdentifier: $EXT_ID"
+          test "$EXT_ID" = "com.apple.widgetkit-extension"
 
       - name: Resolve Swift Package dependencies
         run: |
@@ -83,7 +91,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             AD_HOC_CODE_SIGNING_ALLOWED=YES
 
-      - name: Package Sideloadly-ready IPA
+      - name: Package Sideloadly-ready IPA & assert bundle Info.plists
         run: |
           APP_PATH=$(find build/DerivedData/Build/Products/Release-iphoneos -name "DarkOnion.app" -type d | head -n 1)
           if [ -z "$APP_PATH" ]; then
@@ -91,6 +99,16 @@ jobs:
             exit 1
           fi
           echo "Found app bundle at: $APP_PATH"
+          /usr/libexec/PlistBuddy -c "Print :NSFaceIDUsageDescription" "$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :NSPhotoLibraryUsageDescription" "$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :NSPhotoLibraryAddUsageDescription" "$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :DarkOnionBuildCommit" "$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :UIFileSharingEnabled" "$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :NSSupportsLiveActivities" "$APP_PATH/Info.plist"
+          WIDGET_PLIST="$APP_PATH/PlugIns/DarkOnionWidgets.appex/Info.plist"
+          EXT_ID=$(/usr/libexec/PlistBuddy -c "Print :NSExtension:NSExtensionPointIdentifier" "$WIDGET_PLIST")
+          echo "Bundled Widget NSExtensionPointIdentifier: $EXT_ID"
+          test "$EXT_ID" = "com.apple.widgetkit-extension"
           rm -rf build/Payload build/DarkOnion.ipa
           mkdir -p build/Payload
           cp -R "$APP_PATH" build/Payload/
