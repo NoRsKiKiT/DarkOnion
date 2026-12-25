@@ -18,6 +18,7 @@ struct GitHubUpdateInfo: Equatable {
         return ByteCountFormatter.string(fromByteCount: ipaSizeBytes, countStyle: .file)
     }
 
+    @MainActor
     var formattedDate: String {
         guard let publishedAt else { return "—" }
         let df = DateFormatter()
@@ -83,14 +84,8 @@ final class UpdateCheckerService: ObservableObject {
 
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 15
-        if useTorProxy {
-            let port = Int(TorManager.shared.socksPort > 0 ? TorManager.shared.socksPort : 9150)
-            cfg.connectionProxyDictionary = [
-                kCFNetworkProxiesHTTPEnable as String: 0,
-                kCFNetworkProxiesSOCKSEnable as String: 1,
-                kCFNetworkProxiesSOCKSProxy as String: "127.0.0.1",
-                kCFNetworkProxiesSOCKSPort as String: port
-            ]
+        if useTorProxy, let proxy = TorManager.shared.activeProxyConfiguration {
+            cfg.proxyConfigurations = [proxy]
         }
         let session = URLSession(configuration: cfg)
         defer { session.invalidateAndCancel() }

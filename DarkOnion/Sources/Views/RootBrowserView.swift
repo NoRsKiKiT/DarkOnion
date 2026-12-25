@@ -317,9 +317,11 @@ struct RootBrowserView: View {
             Task {
                 let host = store.activeTab?.url?.host
                 let wasUnlocked = passwordManager.isUnlocked
-                guard wasUnlocked || (await passwordManager.unlock(reason: L10n.t("Заполнить пароль для \(host ?? "сайта")", "Fill password for \(host ?? "site")"))) else {
-                    return
+                var unlocked = wasUnlocked
+                if !unlocked {
+                    unlocked = await passwordManager.unlock(reason: L10n.t("Заполнить пароль для \(host ?? "сайта")", "Fill password for \(host ?? "site")"))
                 }
+                guard unlocked else { return }
                 let matches = passwordManager.matchingCredentials(for: host)
                 if let first = matches.first, matches.count == 1 {
                     store.fillLoginCommand?(first.username, first.password)

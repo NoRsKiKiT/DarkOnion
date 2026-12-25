@@ -7,6 +7,7 @@ enum VideoSaveDestination: String, CaseIterable, Identifiable {
     case photos
     case files
     var id: String { rawValue }
+    @MainActor
     var title: String {
         switch self {
         case .photos: return L10n.t("В Фото", "Photos")
@@ -517,14 +518,8 @@ final class VideoDownloadService: NSObject, ObservableObject {
 
     private func makeSessionConfiguration(useTorProxy: Bool) -> URLSessionConfiguration {
         let cfg = URLSessionConfiguration.ephemeral
-        if useTorProxy {
-            let port = Int(TorManager.shared.socksPort > 0 ? TorManager.shared.socksPort : 9150)
-            cfg.connectionProxyDictionary = [
-                kCFNetworkProxiesHTTPEnable as String: 0,
-                kCFNetworkProxiesSOCKSEnable as String: 1,
-                kCFNetworkProxiesSOCKSProxy as String: "127.0.0.1",
-                kCFNetworkProxiesSOCKSPort as String: port
-            ]
+        if useTorProxy, let proxy = TorManager.shared.activeProxyConfiguration {
+            cfg.proxyConfigurations = [proxy]
         }
         return cfg
     }

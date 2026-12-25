@@ -261,7 +261,7 @@ struct TorControlSheet: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 7) {
                         Circle()
-                            .fill(tor.phase.isConnected ? Color(hex: "30B866") : (tor.phase.isConnecting ? Color(hex: "FF9500") : (tor.phase.isError ? Color(hex: "E5484D") : textSecondary.opacity(0.5))))
+                            .fill(powerAccent)
                             .frame(width: 8, height: 8)
                         Text(tor.phase.statusText)
                             .font(ThemePalette.uiFont(19, weight: .bold))

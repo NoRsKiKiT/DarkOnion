@@ -102,7 +102,7 @@ enum SecureCryptoBox {
         UserDefaults.standard.removeObject(forKey: key)
     }
 
-    static func loadEncrypted<T: Decodable>(_ type: T.Type, forKey key: String) -> T? {
+    static func loadEncrypted<T: Codable>(_ type: T.Type, forKey key: String) -> T? {
         let d = UserDefaults.standard
         if let sealed = d.data(forKey: key + ".enc"),
            let json = open(sealed),
