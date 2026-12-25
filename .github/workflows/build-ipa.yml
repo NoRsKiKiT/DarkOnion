@@ -11,19 +11,24 @@ permissions:
 jobs:
   build-ipa:
     name: Build Unsigned iOS IPA
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 45
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Select Xcode 26.6
+      - name: Select Xcode 26
         run: |
           if [ -d "/Applications/Xcode_26.6.app" ]; then
             sudo xcode-select -s /Applications/Xcode_26.6.app
-          elif [ -d "/Applications/Xcode.app" ]; then
-            sudo xcode-select -s /Applications/Xcode.app
+          else
+            XCODE_26=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)
+            if [ -n "$XCODE_26" ] && [ -d "$XCODE_26" ]; then
+              sudo xcode-select -s "$XCODE_26"
+            elif [ -d "/Applications/Xcode.app" ]; then
+              sudo xcode-select -s /Applications/Xcode.app
+            fi
           fi
           xcodebuild -version
           swift --version
