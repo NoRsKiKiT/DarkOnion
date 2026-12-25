@@ -52,7 +52,7 @@ jobs:
           xcodebuild -resolvePackageDependencies \
             -project DarkOnion.xcodeproj \
             -scheme DarkOnion \
-            -clonedSourcePackagesDir .spm-cache
+            -clonedSourcePackagesDirPath .spm-cache
 
       - name: Build DarkOnion (Release, unsigned arm64)
         run: |
@@ -62,7 +62,7 @@ jobs:
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build/DerivedData \
-            -clonedSourcePackagesDir .spm-cache \
+            -clonedSourcePackagesDirPath .spm-cache \
             ARCHS=arm64 \
             ONLY_ACTIVE_ARCH=NO \
             CODE_SIGN_IDENTITY="" \
