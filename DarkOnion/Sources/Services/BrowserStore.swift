@@ -538,13 +538,65 @@ final class BrowserStore: ObservableObject {
         return (s.lowercased().contains(".onion") ? "http://" : "https://") + s
     }
 
+    // MARK: - Multi-Tags & Panic Gesture
+
+    func addVaultTag(name: String, colorHex: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        vaultTags.append(VaultTag(name: trimmed, colorHex: colorHex))
+        saveTags()
+        Haptics.success()
+    }
+
+    func deleteVaultTag(_ tag: VaultTag) {
+        vaultTags.removeAll { $0.id == tag.id }
+        for idx in tabs.indices {
+            tabs[idx].tagIDs.removeAll { $0 == tag.id }
+        }
+        saveTags()
+        saveTabs()
+    }
+
+    func toggleTag(_ tagID: UUID, on tabID: UUID) {
+        guard let idx = tabs.firstIndex(where: { $0.id == tabID }) else { return }
+        if tabs[idx].tagIDs.contains(tagID) {
+            tabs[idx].tagIDs.removeAll { $0 == tagID }
+        } else {
+            tabs[idx].tagIDs.append(tagID)
+        }
+        saveTabs()
+        Haptics.selection()
+    }
+
+    func triggerPanicAction() {
+        VaultAuthManager.shared.lock()
+        showTabsOverview = false
+        showPageMenu = false
+        showSettings = false
+        showTorSheet = false
+        activeScope = .regular
+        if let clean = tabs(for: .regular).first(where: { $0.urlString == nil }) {
+            activeTabID = clean.id
+        } else {
+            let fresh = TabItem(scope: .regular, title: "DarkOnion", urlString: nil)
+            tabs.insert(fresh, at: 0)
+            activeTabID = fresh.id
+        }
+        syncActiveAddress()
+        saveTabs()
+        if TorManager.shared.phase.isConnected {
+            TorManager.shared.requestNewCircuit()
+        }
+        Haptics.warning()
+        showToast(L10n.t("Защита активирована", "Panic shield activated"), symbol: "shield.slash.fill", style: .warning)
+    }
+
     // MARK: - Persistence
 
     private func loadAll() {
         let d = UserDefaults.standard
         if let data = d.data(forKey: tabsKey), let decoded = try? JSONDecoder().decode([TabItem].self, from: data) {
             if AppSettings.shared.restoreLastSession {
-                // Always drop ephemeral incognito tabs on cold launch
                 tabs = decoded.filter { $0.scope != .incognito }
             } else {
                 tabs = decoded.filter { $0.scope == .vault }
@@ -559,10 +611,18 @@ final class BrowserStore: ObservableObject {
         if let data = d.data(forKey: collectionsKey), let decoded = try? JSONDecoder().decode([VaultCollection].self, from: data) {
             vaultCollections = decoded
         }
+        if let data = d.data(forKey: tagsKey), let decoded = try? JSONDecoder().decode([VaultTag].self, from: data) {
+            vaultTags = decoded
+        }
+    }
+
+    private func saveTags() {
+        if let data = try? JSONEncoder().encode(vaultTags) {
+            UserDefaults.standard.set(data, forKey: tagsKey)
+        }
     }
 
     private func saveTabs() {
-        // Persist regular + vault tabs; incognito stays purely in memory
         let persistable = tabs.filter { $0.scope != .incognito }
         if let data = try? JSONEncoder().encode(persistable) {
             UserDefaults.standard.set(data, forKey: tabsKey)

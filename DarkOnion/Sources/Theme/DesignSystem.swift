@@ -130,35 +130,36 @@ struct LiquidGlassBackground<S: InsettableShape>: View {
     var body: some View {
         let light = AppSettings.shared.themeMode == .light
         if #available(iOS 26.0, *) {
+            let fillColor: Color = light
+                ? Color.white.opacity(max(0.32, tintOpacity * 0.65))
+                : Color.black.opacity(max(0.28, tintOpacity * 0.62))
+            let tintColor: Color = light
+                ? Color.white.opacity(interactive ? 0.18 : 0.12)
+                : Color.white.opacity(interactive ? 0.05 : 0.04)
+            let baseGlass: Glass = interactive ? .regular.tint(tintColor).interactive() : .regular.tint(tintColor)
             shape
-                .fill(light ? Color.white.opacity(max(0.32, tintOpacity * 0.65)) : Color.black.opacity(max(0.28, tintOpacity * 0.62)))
-                .glassEffect(
-                    interactive
-                        ? .regular.tint(light ? Color.white.opacity(0.18) : Color.white.opacity(0.05)).interactive()
-                        : .regular.tint(light ? Color.white.opacity(0.12) : Color.white.opacity(0.04)),
-                    in: shape
-                )
+                .fill(fillColor)
+                .glassEffect(baseGlass, in: shape)
                 .overlay { specularBorder(light: light) }
         } else {
+            let overlayColor: Color = light
+                ? Color.white.opacity(max(0.45, tintOpacity * 0.78))
+                : Color(hex: "0A0B0E").opacity(max(0.45, tintOpacity))
+            let shadowColor: Color = light ? Color.black.opacity(0.10) : Color.black.opacity(0.55)
             shape
                 .fill(.ultraThinMaterial)
-                .overlay {
-                    shape.fill(light ? Color.white.opacity(max(0.45, tintOpacity * 0.78)) : Color(hex: "0A0B0E").opacity(max(0.45, tintOpacity)))
-                }
+                .overlay { shape.fill(overlayColor) }
                 .overlay { specularBorder(light: light) }
-                .shadow(color: light ? Color.black.opacity(0.10) : Color.black.opacity(0.55), radius: 14, x: 0, y: 7)
+                .shadow(color: shadowColor, radius: 14, x: 0, y: 7)
         }
     }
 
     private func specularBorder(light: Bool) -> some View {
-        shape.strokeBorder(
-            LinearGradient(
-                colors: light
-                    ? [Color.white.opacity(0.85), Color.black.opacity(0.08), Color.white.opacity(0.45)]
-                    : [Color.white.opacity(0.28 * specularStrength), Color.white.opacity(0.06), Color.white.opacity(0.18 * specularStrength)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            ),
+        let colors: [Color] = light
+            ? [Color.white.opacity(0.85), Color.black.opacity(0.08), Color.white.opacity(0.45)]
+            : [Color.white.opacity(0.28 * specularStrength), Color.white.opacity(0.06), Color.white.opacity(0.18 * specularStrength)]
+        return shape.strokeBorder(
+            LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing),
             lineWidth: 0.8
         )
     }
