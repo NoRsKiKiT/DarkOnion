@@ -9,6 +9,7 @@ struct StartPageView: View {
 
     @State private var appearAnimated = false
 
+    private var isLight: Bool { settings.themeMode == .light }
     private var gridColumns: [GridItem] {
         Array(repeating: GridItem(.flexible(), spacing: metrics.favoriteSpacing), count: metrics.favoriteColumns)
     }
@@ -18,107 +19,77 @@ struct StartPageView: View {
         case .connected: return ThemePalette.online
         case .connecting: return ThemePalette.warning
         case .error: return ThemePalette.danger
-        case .disconnected: return tor.isExternalVPNActive ? Color(hex: "60A5FA") : Color.white.opacity(0.42)
+        case .disconnected: return tor.isExternalVPNActive ? Color(hex: "60A5FA") : (isLight ? Color.black.opacity(0.35) : Color.white.opacity(0.42))
         }
     }
 
     private var reportPrimaryText: String {
         switch tor.phase {
         case .connected:
-            return tor.currentLatencyMs > 0 ? "\(tor.currentLatencyMs) мс" : "Активен"
-        case .connecting(let progress, _):
-            return "\(progress)%"
-        case .error:
-            return "Ошибка"
+            return tor.currentLatencyMs > 0 ? "\(tor.currentLatencyMs) мс" : L10n.t("Активен", "Active")
+        case .connecting(let progress, _): return "\(progress)%"
+        case .error: return L10n.t("Ошибка", "Error")
         case .disconnected:
-            return tor.isExternalVPNActive ? "VPN готов" : "Оффлайн"
+            return tor.isExternalVPNActive ? L10n.t("VPN готов", "VPN Ready") : L10n.t("Оффлайн", "Offline")
         }
     }
 
     private var reportSubtitleText: String {
-        let trackers = settings.totalBlockedTrackers
+        let trackers = settings.totalBlockedTrackers + settings.totalBlockedRedirects
         switch tor.phase {
         case .connected:
-            return "\(tor.activeTransportLabel) • Трекеры: \(trackers)"
-        case .connecting(_, let summary):
-            return summary
-        case .error:
-            return "Нажмите для настройки мостов"
+            return "\(tor.activeTransportLabel) • \(L10n.t("Защита", "Blocked")): \(trackers)"
+        case .connecting(_, let summary): return summary
+        case .error: return L10n.t("Нажмите для настройки мостов", "Tap to configure bridges")
         case .disconnected:
             return tor.isExternalVPNActive
-                ? "Нажмите, чтобы включить Tor поверх VPN"
-                : "Нажмите для запуска Tor • Трекеры: \(trackers)"
+                ? L10n.t("Нажмите, чтобы включить Tor поверх VPN", "Tap to start Tor over VPN")
+                : "\(L10n.t("Нажмите для Tor • Блок:", "Tap for Tor • Blocked:")) \(trackers)"
         }
     }
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: metrics.isCompact ? 24 : 30) {
-                // Header: DarkOnion + circular liquid-glass Settings button
                 HStack(alignment: .center) {
-                    Text("DarkOnion")
-                        .font(.system(size: metrics.titleFontSize, weight: .bold, design: .default))
+                    Text(settings.effectiveDisguiseLabel)
+                        .font(.system(size: metrics.titleFontSize, weight: .bold))
                         .foregroundStyle(ThemePalette.primaryText(highContrast: settings.highContrastText))
                         .tracking(-0.6)
 
                     Spacer()
 
                     Button {
-                        Haptics.light()
-                        store.showSettings = true
+                        Haptics.light(); store.showSettings = true
                     } label: {
                         ZStack {
-                            LiquidGlassBackground(
-                                shape: Circle(),
-                                tintOpacity: settings.glassOpacity * 0.85,
-                                interactive: true,
-                                specularStrength: 0.9
-                            )
+                            LiquidGlassBackground(shape: Circle(), tintOpacity: settings.glassOpacity * 0.85, interactive: true, specularStrength: 0.9)
                             Image(systemName: "gearshape")
                                 .font(.system(size: 18, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.9))
+                                .foregroundStyle(ThemePalette.primaryText(highContrast: true).opacity(0.9))
                         }
                         .frame(width: 40, height: 40)
                     }
                     .buttonStyle(LiquidPressStyle())
                     .contextMenu {
-                        Button("Управление Tor", systemImage: "shield.lefthalf.filled") {
-                            onOpenTorSheet()
-                        }
-                        Button("Новая цепочка", systemImage: "arrow.triangle.2.circlepath") {
-                            tor.requestNewCircuit()
-                            store.showToast("Обновляем цепочку Tor…", symbol: "arrow.triangle.2.circlepath", style: .info)
-                        }
-                        Button("Мосты и тест пинга", systemImage: "point.3.connected.trianglepath.dotted") {
-                            store.showBridgesSheet = true
-                        }
-                        Divider()
-                        Button("Загрузки", systemImage: "arrow.down.circle") {
-                            store.showDownloadsSheet = true
-                        }
-                        Button("История", systemImage: "clock") {
-                            store.showHistorySheet = true
-                        }
+                        Button(L10n.t("Управление Tor", "Tor Control"), systemImage: "shield.lefthalf.filled") { onOpenTorSheet() }
+                        Button(L10n.t("Новая цепочка", "New Circuit"), systemImage: "arrow.triangle.2.circlepath") { tor.requestNewCircuit() }
+                        Button(L10n.t("Оффлайн-архив", "Offline Archive"), systemImage: "tray.full") { store.showOfflineArchive = true }
+                        Button(L10n.t("Мосты и пинг", "Bridges & Ping"), systemImage: "antenna.radiowaves.left.and.right") { store.showBridgesSheet = true }
                     }
-                    .accessibilityLabel("Настройки")
                 }
                 .padding(.top, metrics.isCompact ? 10 : 18)
                 .contentShape(Rectangle())
                 .onTapGesture(count: 2) {
                     guard settings.doubleTapPanicAction else { return }
-                    Haptics.warning()
-                    tor.requestNewCircuit()
-                    store.showToast("Быстрая смена личности Tor", symbol: "flame.fill", style: .warning)
+                    store.triggerPanicAction()
                 }
 
-                // Section 1: Избранное (4-column borderless Safari grid with Telegram-style squircles)
+                // Избранное (4-column borderless Safari grid)
                 VStack(alignment: .leading, spacing: 16) {
-                    Button {
-                        Haptics.selection()
-                        store.showBookmarksSheet = true
-                    } label: {
+                    Button { Haptics.selection(); store.showBookmarksSheet = true } label: {
                         HStack(spacing: 5) {
-                            Text("Избранное")
+                            Text(L10n.t("Избранное", "Favorites"))
                                 .font(.system(size: 20, weight: .bold))
                                 .foregroundStyle(ThemePalette.primaryText(highContrast: settings.highContrastText))
                             Image(systemName: "chevron.right")
@@ -127,15 +98,13 @@ struct StartPageView: View {
                                 .offset(y: 1)
                             Spacer()
                         }
-                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
 
                     LazyVGrid(columns: gridColumns, spacing: 20) {
                         ForEach(Array(store.favorites.enumerated()), id: \.element.id) { index, fav in
                             Button {
-                                Haptics.light()
-                                store.openInput(fav.urlString, inNewTab: false)
+                                Haptics.light(); store.openInput(fav.urlString, inNewTab: false)
                             } label: {
                                 VStack(spacing: 8) {
                                     FavoriteBrandIcon(item: fav, size: metrics.favoriteIconSize)
@@ -143,68 +112,37 @@ struct StartPageView: View {
                                         .font(.system(size: metrics.isCompact ? 11.5 : 12.2, weight: .medium))
                                         .foregroundStyle(ThemePalette.primaryText(highContrast: settings.highContrastText).opacity(0.92))
                                         .lineLimit(1)
-                                        .truncationMode(.tail)
                                 }
                                 .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(LiquidPressStyle())
                             .opacity(appearAnimated ? 1 : 0)
                             .offset(y: appearAnimated ? 0 : 12)
-                            .animation(
-                                settings.reducedMotionOverride
-                                    ? .none
-                                    : .spring(response: 0.42, dampingFraction: 0.84).delay(Double(min(index, 8)) * 0.03),
-                                value: appearAnimated
-                            )
+                            .animation(settings.reducedMotionOverride ? .none : .spring(response: 0.42, dampingFraction: 0.84).delay(Double(min(index, 8)) * 0.03), value: appearAnimated)
                             .contextMenu {
-                                Button("Открыть", systemImage: "safari") {
-                                    store.openInput(fav.urlString)
-                                }
-                                Button("В новой вкладке", systemImage: "plus.square.on.square") {
-                                    store.openInput(fav.urlString, inNewTab: true)
-                                }
-                                Button("В папку «\(settings.effectiveVaultName)»", systemImage: "lock.fill") {
+                                Button(L10n.t("Открыть", "Open"), systemImage: "safari") { store.openInput(fav.urlString) }
+                                Button(L10n.t("В новой вкладке", "New Tab"), systemImage: "plus.square.on.square") { store.openInput(fav.urlString, inNewTab: true) }
+                                Button(L10n.t("В папку «\(settings.effectiveVaultName)»", "Send to «\(settings.effectiveVaultName)»"), systemImage: "lock.fill") {
                                     if let url = fav.url { store.moveTabToVault(url, title: fav.title) }
                                 }
                                 Divider()
-                                Button("Изменить", systemImage: "pencil") {
-                                    store.editingFavorite = fav
-                                    store.showAddFavoriteSheet = true
-                                }
-                                Button("Скопировать ссылку", systemImage: "doc.on.doc") {
-                                    UIPasteboard.general.string = fav.urlString
-                                    store.showToast("Ссылка скопирована", symbol: "doc.on.doc.fill", style: .info)
-                                }
-                                Button("Удалить", systemImage: "trash", role: .destructive) {
-                                    store.deleteFavorite(fav)
-                                }
+                                Button(L10n.t("Изменить", "Edit"), systemImage: "pencil") { store.editingFavorite = fav; store.showAddFavoriteSheet = true }
+                                Button(L10n.t("Удалить", "Delete"), systemImage: "trash", role: .destructive) { store.deleteFavorite(fav) }
                             }
                         }
 
-                        // + Добавить tile (clean frosted glass squircle matching approved mockup)
                         Button {
-                            Haptics.light()
-                            store.editingFavorite = nil
-                            store.showAddFavoriteSheet = true
+                            Haptics.light(); store.editingFavorite = nil; store.showAddFavoriteSheet = true
                         } label: {
                             VStack(spacing: 8) {
                                 ZStack {
-                                    LiquidGlassBackground(
-                                        shape: RoundedRectangle(cornerRadius: metrics.favoriteIconSize * 0.245, style: .continuous),
-                                        tintOpacity: settings.glassOpacity * 0.72,
-                                        interactive: true,
-                                        specularStrength: 0.75
-                                    )
-                                    Image(systemName: "plus")
-                                        .font(.system(size: metrics.favoriteIconSize * 0.36, weight: .light))
-                                        .foregroundStyle(.white.opacity(0.88))
+                                    LiquidGlassBackground(shape: RoundedRectangle(cornerRadius: metrics.favoriteIconSize * 0.245, style: .continuous), tintOpacity: settings.glassOpacity * 0.72, interactive: true, specularStrength: 0.75)
+                                    Image(systemName: "plus").font(.system(size: metrics.favoriteIconSize * 0.36, weight: .light)).foregroundStyle(ThemePalette.primaryText(highContrast: true).opacity(0.88))
                                 }
                                 .frame(width: metrics.favoriteIconSize, height: metrics.favoriteIconSize)
-
-                                Text("Добавить")
+                                Text(L10n.t("Добавить", "Add"))
                                     .font(.system(size: metrics.isCompact ? 11.5 : 12.2, weight: .medium))
                                     .foregroundStyle(ThemePalette.primaryText(highContrast: settings.highContrastText).opacity(0.86))
-                                    .lineLimit(1)
                             }
                             .frame(maxWidth: .infinity)
                         }
@@ -212,15 +150,12 @@ struct StartPageView: View {
                     }
                 }
 
-                // Section 2: Отчёт Tor (tapping opens full Tor Control Sheet!)
+                // Отчёт Tor (no Недавно закрытые!)
                 if settings.showTorReportCard {
                     VStack(alignment: .leading, spacing: 12) {
-                        Button {
-                            Haptics.medium()
-                            onOpenTorSheet()
-                        } label: {
+                        Button { Haptics.medium(); onOpenTorSheet() } label: {
                             HStack(spacing: 5) {
-                                Text("Отчёт Tor")
+                                Text(L10n.t("Отчёт Tor", "Tor Report"))
                                     .font(.system(size: 20, weight: .bold))
                                     .foregroundStyle(ThemePalette.primaryText(highContrast: settings.highContrastText))
                                 Image(systemName: "chevron.right")
@@ -229,18 +164,13 @@ struct StartPageView: View {
                                     .offset(y: 1)
                                 Spacer()
                             }
-                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
 
-                        Button {
-                            Haptics.medium()
-                            onOpenTorSheet()
-                        } label: {
+                        Button { Haptics.medium(); onOpenTorSheet() } label: {
                             HStack(spacing: 14) {
-                                OnionShieldGlyph(statusColor: statusColor, size: 28)
+                                OnionShieldGlyph(statusColor: statusColor, size: 28, isLight: isLight, pulsing: tor.phase.isConnecting || tor.phase.isConnected)
                                     .frame(width: 38, height: 38)
-
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(reportPrimaryText)
                                         .font(.system(size: 18, weight: .bold, design: .rounded))
@@ -251,48 +181,22 @@ struct StartPageView: View {
                                         .foregroundStyle(ThemePalette.secondaryText(highContrast: settings.highContrastText))
                                         .lineLimit(1)
                                 }
-
                                 Spacer(minLength: 8)
-
                                 LatencySparkline(
                                     samples: tor.latencySamples,
-                                    strokeColor: tor.phase.isConnected ? Color.white.opacity(0.78) : Color.white.opacity(0.32)
+                                    strokeColor: tor.phase.isConnected ? ThemePalette.primaryText(highContrast: true).opacity(0.78) : ThemePalette.primaryText(highContrast: true).opacity(0.32)
                                 )
                                 .frame(width: metrics.isCompact ? 56 : 74, height: 28)
-
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(Color.white.opacity(0.40))
+                                    .foregroundStyle(ThemePalette.secondaryText(highContrast: true).opacity(0.5))
                             }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 16)
+                            .padding(.horizontal, 16).padding(.vertical, 16)
                             .background {
-                                LiquidGlassBackground(
-                                    shape: RoundedRectangle(cornerRadius: 20, style: .continuous),
-                                    tintOpacity: settings.glassOpacity * 0.92,
-                                    interactive: true,
-                                    specularStrength: 0.92
-                                )
+                                LiquidGlassBackground(shape: RoundedRectangle(cornerRadius: 20, style: .continuous), tintOpacity: settings.glassOpacity * 0.92, interactive: true, specularStrength: 0.92)
                             }
                         }
                         .buttonStyle(LiquidPressStyle())
-                        .contextMenu {
-                            Button(tor.phase.isConnected ? "Отключить Tor" : "Подключить Tor", systemImage: "power") {
-                                tor.toggleConnection()
-                            }
-                            Button("Новая цепочка", systemImage: "arrow.triangle.2.circlepath") {
-                                tor.requestNewCircuit()
-                            }
-                            Button("Мосты и тест пинга", systemImage: "speedometer") {
-                                store.showBridgesSheet = true
-                            }
-                            if tor.isExternalVPNActive {
-                                Button("Режим поверх VPN", systemImage: "shield.lefthalf.filled") {
-                                    settings.torMode = .vpnDirect
-                                    tor.connect()
-                                }
-                            }
-                        }
                     }
                 }
 
@@ -306,15 +210,11 @@ struct StartPageView: View {
             if tor.phase.isConnected {
                 tor.requestNewCircuit()
                 await tor.measureLocalTorRTT()
-                store.showToast("Цепочка и пинг обновлены", symbol: "checkmark.circle.fill", style: .success)
+                store.showToast(L10n.t("Цепочка обновлена", "Circuit refreshed"), symbol: "checkmark.circle.fill", style: .success)
             } else {
                 tor.connect()
             }
         }
-        .onAppear {
-            withAnimation {
-                appearAnimated = true
-            }
-        }
+        .onAppear { withAnimation { appearAnimated = true } }
     }
 }

@@ -1,4 +1,19 @@
 import SwiftUI
+import UIKit
+
+// Shake-to-Panic notification bridge
+extension Notification.Name {
+    static let darkOnionDeviceDidShake = Notification.Name("darkOnionDeviceDidShake")
+}
+
+extension UIWindow {
+    open override func motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
+        super.motionEnded(motion, with: event)
+        if motion == .motionShake {
+            NotificationCenter.default.post(name: .darkOnionDeviceDidShake, object: nil)
+        }
+    }
+}
 
 @main
 struct DarkOnionApp: App {
@@ -19,22 +34,28 @@ struct DarkOnionApp: App {
                 vaultAuth: vaultAuth
             )
             .task {
-                // Pre-compile lightweight tracker/ad blocker list once on launch
-                _ = await ContentBlockerService.shared.loadRuleList()
-                // Refresh RU bridges in background if older than 6 hours
+                // Pre-compile both AdBlock Standard & Premium lists once on launch
+                _ = await ContentBlockerService.shared.loadRuleList(mode: .standard)
+                _ = await ContentBlockerService.shared.loadRuleList(mode: .premium)
+
+                // Refresh RU bridges in background if stale
                 if settings.autoUpdateBridges {
                     let stale = bridgeStore.lastUpdatedAt.map { Date().timeIntervalSince($0) > 6 * 3600 } ?? true
                     if stale {
                         Task { await bridgeStore.updateFromNetwork() }
                     }
                 }
-                // Auto-start Tor if enabled
                 if settings.autoConnectTor && tor.phase == .disconnected {
                     tor.connect()
                 }
             }
             .onOpenURL { url in
                 handleIncomingURL(url)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .darkOnionDeviceDidShake)) { _ in
+                if settings.panicShakeEnabled {
+                    browser.triggerPanicAction()
+                }
             }
             .onChange(of: scenePhase) { _, newPhase in
                 vaultAuth.handleScenePhaseChange(
@@ -47,11 +68,25 @@ struct DarkOnionApp: App {
 
     private func handleIncomingURL(_ url: URL) {
         if url.scheme?.lowercased() == "darkonion" {
-            if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
-               let target = comps.queryItems?.first(where: { $0.name == "url" })?.value {
-                browser.openInput(target, inNewTab: true)
+            switch url.host?.lowercased() {
+            case "tor-connect":
+                tor.connect()
+                browser.showTorSheet = true
+                return
+            case "tor-new-circuit":
+                tor.requestNewCircuit()
+                browser.showToast(L10n.t("Новая цепочка Tor…", "New Tor circuit…"), symbol: "arrow.triangle.2.circlepath", style: .info)
+                return
+            case "tor-open":
+                browser.showTorSheet = true
+                return
+            default:
+                if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+                   let target = comps.queryItems?.first(where: { $0.name == "url" })?.value {
+                    browser.openInput(target, inNewTab: true)
+                }
+                return
             }
-            return
         }
         browser.openInput(url.absoluteString, inNewTab: true)
     }

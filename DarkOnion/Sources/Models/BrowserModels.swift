@@ -24,17 +24,6 @@ enum SearchEngine: String, CaseIterable, Codable, Identifiable {
         }
     }
 
-    var subtitle: String {
-        switch self {
-        case .duckDuckGoOnion: return ".onion • По умолчанию"
-        case .torch: return ".onion • Старейший поиск"
-        case .ahmia: return ".onion • Индекс скрытых сайтов"
-        case .haystak: return ".onion • Крупная база"
-        case .brave: return "Клирнет • Приватный"
-        case .wikipedia: return "Энциклопедия"
-        }
-    }
-
     var homeURL: URL {
         switch self {
         case .duckDuckGoOnion:
@@ -70,9 +59,7 @@ enum SearchEngine: String, CaseIterable, Codable, Identifiable {
         }
     }
 
-    var isOnion: Bool {
-        homeURL.host?.hasSuffix(".onion") == true
-    }
+    var isOnion: Bool { homeURL.host?.hasSuffix(".onion") == true }
 }
 
 // MARK: - Tor & Network Models
@@ -105,14 +92,10 @@ enum TorMode: String, CaseIterable, Codable, Identifiable {
 
     var description: String {
         switch self {
-        case .auto:
-            return "Определяет VPN и выбирает самый быстрый путь: прямой Tor или лучшие мосты."
-        case .vpnDirect:
-            return "Для режима «сначала VPN, потом DarkOnion»: максимум скорости без лишнего слоя мостов."
-        case .bridges:
-            return "Подключается через obfs4 / WebTunnel / Snowflake для обхода блокировок в РФ."
-        case .customSocks5:
-            return "Маршрутизирует вкладки через ваш локальный SOCKS5-прокси (Orbot, Sing-box, Clash)."
+        case .auto: return "Определяет VPN и выбирает быстрый путь: прямой Tor или лучшие мосты."
+        case .vpnDirect: return "Для режима «VPN → DarkOnion»: максимум скорости без лишнего слоя мостов."
+        case .bridges: return "obfs4 / WebTunnel / Snowflake для обхода блокировок в РФ с авто-переключением."
+        case .customSocks5: return "Свой локальный SOCKS5-прокси (Orbot, Sing-box, Clash)."
         }
     }
 
@@ -126,6 +109,28 @@ enum TorMode: String, CaseIterable, Codable, Identifiable {
     }
 }
 
+struct TorCountryOption: Identifiable, Hashable {
+    let code: String
+    let name: String
+    let flag: String
+    var id: String { code }
+
+    static let presets: [TorCountryOption] = [
+        TorCountryOption(code: "", name: "Авто (быстрый)", flag: "🌐"),
+        TorCountryOption(code: "nl", name: "Нидерланды", flag: "🇳🇱"),
+        TorCountryOption(code: "de", name: "Германия", flag: "🇩🇪"),
+        TorCountryOption(code: "ch", name: "Швейцария", flag: "🇨🇭"),
+        TorCountryOption(code: "fi", name: "Финляндия", flag: "🇫🇮"),
+        TorCountryOption(code: "se", name: "Швеция", flag: "🇸🇪"),
+        TorCountryOption(code: "fr", name: "Франция", flag: "🇫🇷"),
+        TorCountryOption(code: "gb", name: "Великобритания", flag: "🇬🇧"),
+        TorCountryOption(code: "at", name: "Австрия", flag: "🇦🇹"),
+        TorCountryOption(code: "ro", name: "Румыния", flag: "🇷🇴"),
+        TorCountryOption(code: "us", name: "США", flag: "🇺🇸"),
+        TorCountryOption(code: "jp", name: "Япония", flag: "🇯🇵")
+    ]
+}
+
 enum BridgeTransport: String, CaseIterable, Codable, Identifiable {
     case all = "all"
     case obfs4 = "obfs4"
@@ -135,7 +140,6 @@ enum BridgeTransport: String, CaseIterable, Codable, Identifiable {
     case custom = "custom"
 
     var id: String { rawValue }
-
     var title: String {
         switch self {
         case .all: return "Все"
@@ -144,6 +148,20 @@ enum BridgeTransport: String, CaseIterable, Codable, Identifiable {
         case .snowflake: return "Snowflake"
         case .vanilla: return "Прямые"
         case .custom: return "Мои"
+        }
+    }
+}
+
+enum NetworkKind: String, Codable {
+    case wifi
+    case cellular
+    case other
+
+    var title: String {
+        switch self {
+        case .wifi: return "Wi-Fi"
+        case .cellular: return "LTE / 5G"
+        case .other: return "Сеть"
         }
     }
 }
@@ -161,6 +179,8 @@ struct TorBridge: Codable, Identifiable, Hashable {
     var latencyMs: Int?
     var lastStatus: BridgeStatus = .untested
     var lastTestedAt: Date?
+    var workedOnWifi: Bool = false
+    var workedOnCellular: Bool = false
 
     enum BridgeStatus: String, Codable {
         case untested
@@ -169,20 +189,53 @@ struct TorBridge: Codable, Identifiable, Hashable {
         case offline
     }
 
+    init(
+        id: UUID = UUID(),
+        rawLine: String,
+        transport: BridgeTransport,
+        displayAddress: String,
+        testHost: String,
+        testPort: UInt16,
+        isCustom: Bool = false,
+        isEnabled: Bool = true,
+        isSelected: Bool = false,
+        latencyMs: Int? = nil,
+        lastStatus: BridgeStatus = .untested,
+        lastTestedAt: Date? = nil,
+        workedOnWifi: Bool = false,
+        workedOnCellular: Bool = false
+    ) {
+        self.id = id; self.rawLine = rawLine; self.transport = transport
+        self.displayAddress = displayAddress; self.testHost = testHost; self.testPort = testPort
+        self.isCustom = isCustom; self.isEnabled = isEnabled; self.isSelected = isSelected
+        self.latencyMs = latencyMs; self.lastStatus = lastStatus; self.lastTestedAt = lastTestedAt
+        self.workedOnWifi = workedOnWifi; self.workedOnCellular = workedOnCellular
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        rawLine = try c.decode(String.self, forKey: .rawLine)
+        transport = try c.decode(BridgeTransport.self, forKey: .transport)
+        displayAddress = try c.decode(String.self, forKey: .displayAddress)
+        testHost = try c.decode(String.self, forKey: .testHost)
+        testPort = try c.decode(UInt16.self, forKey: .testPort)
+        isCustom = try c.decodeIfPresent(Bool.self, forKey: .isCustom) ?? false
+        isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
+        isSelected = try c.decodeIfPresent(Bool.self, forKey: .isSelected) ?? false
+        latencyMs = try c.decodeIfPresent(Int.self, forKey: .latencyMs)
+        lastStatus = try c.decodeIfPresent(BridgeStatus.self, forKey: .lastStatus) ?? .untested
+        lastTestedAt = try c.decodeIfPresent(Date.self, forKey: .lastTestedAt)
+        workedOnWifi = try c.decodeIfPresent(Bool.self, forKey: .workedOnWifi) ?? false
+        workedOnCellular = try c.decodeIfPresent(Bool.self, forKey: .workedOnCellular) ?? false
+    }
+
     var shortFingerprint: String {
         let tokens = rawLine.split(separator: " ")
         for token in tokens where token.count == 40 && token.allSatisfy({ $0.isHexDigit }) {
             return String(token.prefix(8)).uppercased()
         }
         return displayAddress
-    }
-
-    var torrcLine: String {
-        let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.lowercased().hasPrefix("bridge ") {
-            return trimmed
-        }
-        return "Bridge \(trimmed)"
     }
 }
 
@@ -213,15 +266,8 @@ enum TorConnectionPhase: Equatable {
     case connected
     case error(String)
 
-    var isConnected: Bool {
-        if case .connected = self { return true }
-        return false
-    }
-
-    var isConnecting: Bool {
-        if case .connecting = self { return true }
-        return false
-    }
+    var isConnected: Bool { if case .connected = self { return true }; return false }
+    var isConnecting: Bool { if case .connecting = self { return true }; return false }
 
     var statusText: String {
         switch self {
@@ -233,13 +279,74 @@ enum TorConnectionPhase: Equatable {
     }
 }
 
+struct TorSpeedTestResult: Equatable {
+    let ttfbMs: Int
+    let speedKBps: Double
+    let testedAt: Date
+
+    var formattedSpeed: String {
+        if speedKBps >= 1024 {
+            return String(format: "%.1f МБ/с", speedKBps / 1024.0)
+        }
+        return String(format: "%.0f КБ/с", speedKBps)
+    }
+}
+
+// MARK: - Privacy / Per-Site Settings Models
+
+enum AdBlockMode: String, CaseIterable, Codable, Identifiable {
+    case off = "off"
+    case standard = "standard"
+    case premium = "premium"
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .off: return "Выкл"
+        case .standard: return "Стандарт"
+        case .premium: return "Premium (Агрессивный)"
+        }
+    }
+    var description: String {
+        switch self {
+        case .off: return "Реклама и попапы не блокируются."
+        case .standard: return "Блокирует трекеры, аналитику и известные рекламные сети."
+        case .premium: return "Как AdBlock Premium: режет баннеры, скрытые оверлеи Play, попандеры и авто-переходы."
+        }
+    }
+}
+
+enum CookieBannerMode: String, CaseIterable, Codable, Identifiable {
+    case off = "off"
+    case relaxed = "relaxed"
+    case strict = "strict"
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .off: return "Выкл"
+        case .relaxed: return "Ослабить"
+        case .strict: return "Скрывать всё"
+        }
+    }
+}
+
+struct SitePreference: Codable, Hashable {
+    var host: String
+    var allowJavaScript: Bool = true
+    var adBlockOverride: AdBlockMode? = nil
+    var cookieModeOverride: CookieBannerMode? = nil
+    var forceDarkCSS: Bool? = nil
+    var desktopMode: Bool? = nil
+    var antiRedirectEnabled: Bool = true
+}
+
 // MARK: - Browser & Vault Models
 
 enum TabScope: String, CaseIterable, Codable, Identifiable {
     case regular = "regular"
     case incognito = "incognito"
     case vault = "vault"
-
     var id: String { rawValue }
 }
 
@@ -247,9 +354,7 @@ enum VaultMediaType: String, CaseIterable, Codable, Identifiable {
     case auto = "auto"
     case comic = "comic"
     case video = "video"
-
     var id: String { rawValue }
-
     var title: String {
         switch self {
         case .auto: return "Авто"
@@ -257,7 +362,6 @@ enum VaultMediaType: String, CaseIterable, Codable, Identifiable {
         case .video: return "Видео"
         }
     }
-
     var systemImage: String {
         switch self {
         case .auto: return "sparkles"
@@ -267,14 +371,25 @@ enum VaultMediaType: String, CaseIterable, Codable, Identifiable {
     }
 }
 
+struct VaultTag: Codable, Identifiable, Hashable {
+    var id: UUID = UUID()
+    var name: String
+    var colorHex: String
+
+    static let defaults: [VaultTag] = [
+        VaultTag(name: "Любимое", colorHex: "FBBF24"),
+        VaultTag(name: "Онгоинг", colorHex: "60A5FA"),
+        VaultTag(name: "4K", colorHex: "34D399"),
+        VaultTag(name: "3D", colorHex: "C084FC")
+    ]
+}
+
 enum VaultFilter: String, CaseIterable, Identifiable {
     case all = "all"
     case comics = "comics"
     case videos = "videos"
     case favorites = "favorites"
-
     var id: String { rawValue }
-
     var title: String {
         switch self {
         case .all: return "Все"
@@ -290,9 +405,7 @@ enum VaultSortOrder: String, CaseIterable, Codable, Identifiable {
     case title = "title"
     case domain = "domain"
     case pinnedFirst = "pinned"
-
     var id: String { rawValue }
-
     var title: String {
         switch self {
         case .recent: return "Недавние"
@@ -322,8 +435,50 @@ struct TabItem: Codable, Identifiable, Hashable {
     var desktopMode: Bool = false
     var mediaType: VaultMediaType = .auto
     var collectionID: UUID?
+    var tagIDs: [UUID] = []
     var scrollProgress: Double = 0
     var note: String = ""
+
+    init(
+        id: UUID = UUID(),
+        scope: TabScope,
+        title: String,
+        urlString: String?,
+        createdAt: Date = Date(),
+        lastAccessedAt: Date = Date(),
+        isPinned: Bool = false,
+        isFavoriteInVault: Bool = false,
+        desktopMode: Bool = false,
+        mediaType: VaultMediaType = .auto,
+        collectionID: UUID? = nil,
+        tagIDs: [UUID] = [],
+        scrollProgress: Double = 0,
+        note: String = ""
+    ) {
+        self.id = id; self.scope = scope; self.title = title; self.urlString = urlString
+        self.createdAt = createdAt; self.lastAccessedAt = lastAccessedAt; self.isPinned = isPinned
+        self.isFavoriteInVault = isFavoriteInVault; self.desktopMode = desktopMode
+        self.mediaType = mediaType; self.collectionID = collectionID; self.tagIDs = tagIDs
+        self.scrollProgress = scrollProgress; self.note = note
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        scope = try c.decode(TabScope.self, forKey: .scope)
+        title = try c.decode(String.self, forKey: .title)
+        urlString = try c.decodeIfPresent(String.self, forKey: .urlString)
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        lastAccessedAt = try c.decodeIfPresent(Date.self, forKey: .lastAccessedAt) ?? Date()
+        isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        isFavoriteInVault = try c.decodeIfPresent(Bool.self, forKey: .isFavoriteInVault) ?? false
+        desktopMode = try c.decodeIfPresent(Bool.self, forKey: .desktopMode) ?? false
+        mediaType = try c.decodeIfPresent(VaultMediaType.self, forKey: .mediaType) ?? .auto
+        collectionID = try c.decodeIfPresent(UUID.self, forKey: .collectionID)
+        tagIDs = try c.decodeIfPresent([UUID].self, forKey: .tagIDs) ?? []
+        scrollProgress = try c.decodeIfPresent(Double.self, forKey: .scrollProgress) ?? 0
+        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+    }
 
     var url: URL? {
         guard let urlString, !urlString.isEmpty else { return nil }
@@ -335,17 +490,13 @@ struct TabItem: Codable, Identifiable, Hashable {
         return host.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
     }
 
-    var isOnion: Bool {
-        url?.host?.hasSuffix(".onion") == true
-    }
+    var isOnion: Bool { url?.host?.hasSuffix(".onion") == true }
 
     var resolvedMediaType: VaultMediaType {
         if mediaType != .auto { return mediaType }
         let hay = "\(urlString ?? "") \(title)".lowercased()
-        let comicKeys = ["comic", "manga", "doujin", "hentai", "rule34", "nhentai", "e-hentai", "chapter", "page", "reader", "комикс", "манга", "глава", "gallery", "mult", "art"]
         let videoKeys = ["video", "watch", "tube", "hub", "stream", "mp4", "m3u8", "xhamster", "xnxx", "xvideos", "pornhub", "spank", "видео", "смотреть", "ролик", "clip", "reel"]
         if videoKeys.contains(where: { hay.contains($0) }) { return .video }
-        if comicKeys.contains(where: { hay.contains($0) }) { return .comic }
         return .comic
     }
 }
@@ -358,7 +509,6 @@ struct FavoriteItem: Codable, Identifiable, Hashable {
     var iconSymbol: String = "globe"
     var accentHex: String = "3B82F6"
     var isSystemPinned: Bool = false
-
     var url: URL? { URL(string: urlString) }
 }
 
@@ -378,40 +528,71 @@ struct DownloadItem: Codable, Identifiable, Hashable {
     var progress: Double = 1.0
     var isCompleted: Bool = true
     var errorMessage: String?
-
     var formattedSize: String {
         ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)
     }
 }
 
-// MARK: - Personalization Enums
+// MARK: - 3-Mode Theme, Wallpapers & Disguise Icons
+
+enum AppThemeMode: String, CaseIterable, Codable, Identifiable {
+    case light = "light"
+    case dark = "dark"
+    case oled = "oled"
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .light: return "Светлая"
+        case .dark: return "Тёмная"
+        case .oled: return "OLED"
+        }
+    }
+    var systemImage: String {
+        switch self {
+        case .light: return "sun.max.fill"
+        case .dark: return "moon.fill"
+        case .oled: return "circle.fill"
+        }
+    }
+}
 
 enum WallpaperOption: String, CaseIterable, Codable, Identifiable {
     case titanium = "WallpaperTitanium"
     case obsidian = "WallpaperObsidian"
     case carbon = "WallpaperCarbon"
     case abyss = "WallpaperAbyss"
+    case prismDark = "WallpaperPrismDark"
+    case deepEmerald = "WallpaperDeepEmerald"
+    case silverMist = "WallpaperSilverMist"
+    case customPhoto = "custom_photo"
     case pureBlack = "pure_black"
 
     var id: String { rawValue }
-
     var title: String {
         switch self {
         case .titanium: return "Titanium"
         case .obsidian: return "Obsidian Silk"
         case .carbon: return "Carbon Facets"
         case .abyss: return "Abyss Glass"
-        case .pureBlack: return "Чистый OLED"
+        case .prismDark: return "Prism Dark"
+        case .deepEmerald: return "Deep Emerald"
+        case .silverMist: return "Silver Mist"
+        case .customPhoto: return "Из Фото"
+        case .pureBlack: return "Чистый цвет"
         }
     }
-
     var subtitle: String {
         switch self {
-        case .titanium: return "Тёмный титан и стекло"
-        case .obsidian: return "Матовый шёлк на чёрном"
-        case .carbon: return "Геометрия анодирования"
+        case .titanium: return "Тёмный титан"
+        case .obsidian: return "Матовый шёлк"
+        case .carbon: return "Анодированный"
         case .abyss: return "Сапфировая грань"
-        case .pureBlack: return "0% свечения (#000000)"
+        case .prismDark: return "Оптическая призма"
+        case .deepEmerald: return "Тёмный изумруд"
+        case .silverMist: return "Для светлой темы"
+        case .customPhoto: return "Свои обои"
+        case .pureBlack: return "#000000 / #F5F5F7"
         }
     }
 }
@@ -422,9 +603,7 @@ enum AppAccentPalette: String, CaseIterable, Codable, Identifiable {
     case amethyst = "amethyst"
     case iceBlue = "ice_blue"
     case amber = "amber"
-
     var id: String { rawValue }
-
     var title: String {
         switch self {
         case .titanium: return "Титан"
@@ -434,7 +613,6 @@ enum AppAccentPalette: String, CaseIterable, Codable, Identifiable {
         case .amber: return "Янтарь"
         }
     }
-
     var color: Color {
         switch self {
         case .titanium: return Color(hex: "D1D5DB")
@@ -451,39 +629,39 @@ enum AlternateIconChoice: String, CaseIterable, Codable, Identifiable {
     case titanium = "AppIconTitanium"
     case emerald = "AppIconEmerald"
     case amethyst = "AppIconAmethyst"
+    case calculator = "AppIconCalculator"
+    case notes = "AppIconNotes"
 
     var id: String { rawValue }
-
     var title: String {
         switch self {
         case .obsidian: return "Obsidian"
         case .titanium: return "Titanium"
         case .emerald: return "Emerald"
         case .amethyst: return "Amethyst"
+        case .calculator: return "Калькулятор"
+        case .notes: return "Заметки"
         }
     }
-
     var previewAsset: String {
         switch self {
         case .obsidian: return "IconPreviewObsidian"
         case .titanium: return "IconPreviewTitanium"
         case .emerald: return "IconPreviewEmerald"
         case .amethyst: return "IconPreviewAmethyst"
+        case .calculator: return "IconPreviewCalculator"
+        case .notes: return "IconPreviewNotes"
         }
     }
-
-    var systemAlternateName: String? {
-        self == .obsidian ? nil : rawValue
-    }
+    var isDisguise: Bool { self == .calculator || self == .notes }
+    var systemAlternateName: String? { self == .obsidian ? nil : rawValue }
 }
 
 enum SecurityLevel: String, CaseIterable, Codable, Identifiable {
     case standard = "standard"
     case strict = "strict"
     case paranoid = "paranoid"
-
     var id: String { rawValue }
-
     var title: String {
         switch self {
         case .standard: return "Стандартный"
@@ -491,12 +669,11 @@ enum SecurityLevel: String, CaseIterable, Codable, Identifiable {
         case .paranoid: return "Без JS"
         }
     }
-
     var description: String {
         switch self {
-        case .standard: return "Полная совместимость, блокировка трекеров и рекламы."
-        case .strict: return "Запрет всплывающих окон, усиленная защита от отпечатка и сторонних cookies."
-        case .paranoid: return "Отключает JavaScript — идеально для максимальной анонимности в .onion."
+        case .standard: return "Полная совместимость, блокировка рекламы и трекеров."
+        case .strict: return "Запрет всплывающих окон, усиленная защита и анти-редирект."
+        case .paranoid: return "Отключает JavaScript — максимум анонимности в .onion."
         }
     }
 }
@@ -505,9 +682,7 @@ enum AutoLockTimeout: Int, CaseIterable, Codable, Identifiable {
     case immediate = 0
     case oneMinute = 60
     case fiveMinutes = 300
-
     var id: Int { rawValue }
-
     var title: String {
         switch self {
         case .immediate: return "Сразу"
@@ -520,23 +695,11 @@ enum AutoLockTimeout: Int, CaseIterable, Codable, Identifiable {
 enum VaultViewStyle: String, CaseIterable, Codable, Identifiable {
     case grid = "grid"
     case list = "list"
-
     var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .grid: return "Плитка"
-        case .list: return "Список"
-        }
-    }
+    var title: String { self == .grid ? "Плитка" : "Список" }
 }
 
-enum ToastStyle {
-    case info
-    case success
-    case warning
-    case error
-}
+enum ToastStyle { case info, success, warning, error }
 
 struct ToastMessage: Identifiable, Equatable {
     let id = UUID()

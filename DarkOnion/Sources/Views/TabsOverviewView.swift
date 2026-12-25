@@ -460,6 +460,19 @@ struct TabsOverviewView: View {
                             .foregroundStyle(.white.opacity(0.5))
                             .lineLimit(1)
                             .padding(.horizontal, 10)
+                        if isVault && !tab.tagIDs.isEmpty {
+                            HStack(spacing: 4) {
+                                ForEach(store.vaultTags.filter { tab.tagIDs.contains($0.id) }.prefix(3)) { tag in
+                                    Text(tag.name)
+                                        .font(.system(size: 9.5, weight: .bold))
+                                        .foregroundStyle(.black)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Capsule().fill(Color(hex: tag.colorHex)))
+                                }
+                            }
+                            .padding(.horizontal, 6)
+                        }
                     }
                 }
             }
@@ -625,6 +638,28 @@ private struct VaultTabEditorSheet: View {
                         ForEach(store.vaultCollections) { col in
                             Text(col.name).tag(Optional(col.id))
                         }
+                    }
+                }
+                Section("Теги") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(store.vaultTags) { tag in
+                                let active = tab.tagIDs.contains(tag.id)
+                                Button {
+                                    if active { tab.tagIDs.removeAll { $0 == tag.id } }
+                                    else { tab.tagIDs.append(tag.id) }
+                                } label: {
+                                    Text(tag.name)
+                                        .font(.system(size: 12.5, weight: .bold))
+                                        .foregroundStyle(active ? .black : .white)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(Capsule().fill(active ? Color(hex: tag.colorHex) : Color.white.opacity(0.10)))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.vertical, 2)
                     }
                 }
             }

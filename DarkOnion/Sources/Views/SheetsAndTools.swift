@@ -310,6 +310,42 @@ struct PageMenuSheet: View {
                 }
 
                 Section("Действия") {
+                    row("Настройки этого сайта", "slider.horizontal.3", ["3B82F6", "1D4ED8"]) {
+                        dismiss(); store.showPerSiteSheet = true
+                    }
+                    row("Видео плеер HUD (±10с / скорость)", "play.rectangle.fill", ["EF4444", "991B1B"]) {
+                        dismiss(); withAnimation(Motion.snappy()) { store.showVideoHUD = true }
+                    }
+                    row("Сохранить страницу оффлайн", "arrow.down.doc.fill", ["0EA5E9", "0369A1"]) {
+                        dismiss(); store.saveOfflineArchiveCommand?()
+                    }
+                    row("Перевести текст на фото (OCR)", "text.viewfinder", ["10B981", "047857"]) {
+                        dismiss()
+                        store.extractImagesForOCRCommand? { urls in
+                            guard let first = urls.first else {
+                                store.ocrExtractedText = "Фото на странице не найдены."
+                                store.showOCRTranslator = true
+                                return
+                            }
+                            Task {
+                                if let data = await ImageOCRService.downloadImageData(from: first, usingTor: tor.phase.isConnected),
+                                   let img = UIImage(data: data) {
+                                    let txt = await ImageOCRService.recognizeText(from: img)
+                                    await MainActor.run {
+                                        store.ocrExtractedText = txt.isEmpty ? "Текст на изображении не найден." : txt
+                                        store.showOCRTranslator = true
+                                    }
+                                } else {
+                                    await MainActor.run {
+                                        store.showToast("Не удалось загрузить фото", symbol: "exclamationmark.triangle", style: .warning)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    row("Оффлайн-архив", "tray.full.fill", ["6366F1", "4338CA"]) {
+                        dismiss(); store.showOfflineArchive = true
+                    }
                     row("Обновить страницу", "arrow.clockwise", ["3B82F6", "1D4ED8"]) {
                         store.reloadCommand?(); dismiss()
                     }

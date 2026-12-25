@@ -95,26 +95,74 @@ struct TorControlSheet: View {
                         customSocksCard
                     }
 
-                    // Quick Actions Row
-                    HStack(spacing: 10) {
+                    // Quick Actions Row (New Circuit + Bridges + Speed Test)
+                    HStack(spacing: 8) {
                         actionPill(
-                            title: isRotatingCircuit ? "Обновляем…" : "Новая цепочка",
+                            title: isRotatingCircuit ? "…" : L10n.t("Цепочка", "Circuit"),
                             symbol: "arrow.triangle.2.circlepath",
                             tint: Color(hex: "60A5FA")
                         ) {
                             isRotatingCircuit = true
-                            tor.requestNewCircuit { _ in
-                                isRotatingCircuit = false
-                            }
+                            tor.requestNewCircuit { _ in isRotatingCircuit = false }
                         }
                         actionPill(
-                            title: "Мосты и пинг",
-                            symbol: "speedometer",
+                            title: tor.isSpeedTesting ? "Тест…" : L10n.t("Скорость", "Speed"),
+                            symbol: "gauge.with.needle.fill",
+                            tint: Color(hex: "FBBF24")
+                        ) {
+                            Task { await tor.runSpeedTest() }
+                        }
+                        actionPill(
+                            title: L10n.t("Мосты", "Bridges"),
+                            symbol: "antenna.radiowaves.left.and.right",
                             tint: Color(hex: "34D399")
                         ) {
                             dismiss()
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                                 browser.showBridgesSheet = true
+                            }
+                        }
+                    }
+
+                    if let speed = tor.lastSpeedTest {
+                        HStack {
+                            Label("Скорость Tor: \(speed.formattedSpeed)", systemImage: "speedometer")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(ThemePalette.online)
+                            Spacer()
+                            Text("TTFB ~\(speed.ttfbMs) мс")
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(cardBackground)
+                    }
+
+                    // Exit Country Picker (Auto or Manual Flags)
+                    VStack(alignment: .leading, spacing: 8) {
+                        sectionHeader(L10n.t("СТРАНА ВЫХОДА • \(tor.currentNetworkKind.title.uppercased())", "EXIT COUNTRY • \(tor.currentNetworkKind.title.uppercased())"))
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(TorCountryOption.presets) { opt in
+                                    let active = settings.exitCountryCode.lowercased() == opt.code
+                                    Button {
+                                        Haptics.selection()
+                                        settings.exitCountryCode = opt.code
+                                        if tor.phase.isConnected { tor.connect() }
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            Text(opt.flag)
+                                            Text(opt.code.isEmpty ? L10n.t("Авто", "Auto") : opt.code.uppercased())
+                                                .font(.system(size: 12.5, weight: .semibold))
+                                        }
+                                        .foregroundStyle(active ? .black : .white)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 7)
+                                        .background(Capsule().fill(active ? Color.white : ThemePalette.surface(pureOLED: settings.pureOLEDBlack)))
+                                    }
+                                    .buttonStyle(LiquidPressStyle())
+                                }
                             }
                         }
                     }

@@ -40,6 +40,7 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: DarkOnion/Sources
+      - path: DarkOnion/Shared
       - path: DarkOnion/Resources
         excludes:
           - "Info.plist"
@@ -51,9 +52,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.darkonion.browser
         INFOPLIST_FILE: DarkOnion/Resources/Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "AppIconTitanium AppIconEmerald AppIconAmethyst"
-        MARKETING_VERSION: "1.0.0"
-        CURRENT_PROJECT_VERSION: "1"
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "AppIconTitanium AppIconEmerald AppIconAmethyst AppIconCalculator AppIconNotes"
+        MARKETING_VERSION: "1.1.0"
+        CURRENT_PROJECT_VERSION: "2"
         SWIFT_OPTIMIZATION_LEVEL: "-O"
       configs:
         Debug:
@@ -63,6 +64,8 @@ targets:
           SWIFT_OPTIMIZATION_LEVEL: "-O"
           SWIFT_COMPILATION_MODE: wholemodule
     dependencies:
+      - target: DarkOnionWidgets
+        embed: true
       - package: TorFramework
         product: CTor
       - package: IPtProxy
@@ -75,15 +78,41 @@ targets:
       - sdk: Security.framework
       - sdk: Photos.framework
       - sdk: QuickLook.framework
-    scheme:
-      testTargets: []
-      commandLineArguments: {}
+      - sdk: CoreMotion.framework
+      - sdk: Vision.framework
+      - sdk: ActivityKit.framework
+      - sdk: WidgetKit.framework
+
+  DarkOnionWidgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: DarkOnionWidgets/Sources
+      - path: DarkOnion/Shared
+    info:
+      path: DarkOnionWidgets/Info.plist
+    settings:
+      base:
+        PRODUCT_NAME: DarkOnionWidgets
+        PRODUCT_BUNDLE_IDENTIFIER: com.darkonion.browser.widgets
+        INFOPLIST_FILE: DarkOnionWidgets/Info.plist
+        MARKETING_VERSION: "1.1.0"
+        CURRENT_PROJECT_VERSION: "2"
+        SKIP_INSTALL: YES
+        OTHER_LDFLAGS: "$(inherited)"
+        SWIFT_OPTIMIZATION_LEVEL: "-O"
+    dependencies:
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+      - sdk: ActivityKit.framework
 
 schemes:
   DarkOnion:
     build:
       targets:
         DarkOnion: all
+        DarkOnionWidgets: all
     run:
       config: Debug
     archive:

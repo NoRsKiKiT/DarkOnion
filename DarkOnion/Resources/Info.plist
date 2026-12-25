@@ -44,6 +44,10 @@
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
+	<true/>
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>
@@ -63,8 +67,10 @@
 	<string>Распознавание речи нужно для быстрого ввода запросов и адресов голосом.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Камера используется для сканирования QR-кодов с адресами .onion и мостами Tor.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Доступ к Фото нужен для выбора собственных обоев.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Разрешение нужно, чтобы сохранять изображения со страниц в Фото.</string>
+	<string>Разрешение нужно, чтобы сохранять изображения и кадры со страниц в Фото.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

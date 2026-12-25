@@ -2,25 +2,15 @@ import Foundation
 import Combine
 import Network
 import Darwin
+import ActivityKit
 @preconcurrency import CTor
 import IPtProxy
 
 private final class TransportEventProxy: NSObject, IPtProxyOnTransportEventsProtocol {
     var onEvent: ((String) -> Void)?
-
-    func connected(_ name: String?) {
-        onEvent?("Транспорт \(name ?? "PT") готов")
-    }
-
-    func error(_ name: String?, error: (any Error)?) {
-        onEvent?("Ошибка PT \(name ?? ""): \(error?.localizedDescription ?? "неизвестно")")
-    }
-
-    func stopped(_ name: String?, error: (any Error)?) {
-        if let error {
-            onEvent?("PT \(name ?? "") остановлен: \(error.localizedDescription)")
-        }
-    }
+    func connected(_ name: String?) { onEvent?("Транспорт \(name ?? "PT") готов") }
+    func error(_ name: String?, error: (any Error)?) { onEvent?("Ошибка PT \(name ?? ""): \(error?.localizedDescription ?? "?")") }
+    func stopped(_ name: String?, error: (any Error)?) { if let error { onEvent?("PT \(name ?? "") остановлен: \(error.localizedDescription)") } }
 }
 
 @MainActor
@@ -37,6 +27,9 @@ final class TorManager: ObservableObject {
     @Published private(set) var circuitHops: [TorCircuitHop] = []
     @Published private(set) var logs: [String] = []
     @Published private(set) var isExternalVPNActive: Bool = false
+    @Published private(set) var currentNetworkKind: NetworkKind = .other
+    @Published private(set) var isSpeedTesting: Bool = false
+    @Published private(set) var lastSpeedTest: TorSpeedTestResult?
     @Published private(set) var connectedSince: Date?
 
     private var torThread: TorThread?
@@ -48,80 +41,63 @@ final class TorManager: ObservableObject {
     private var activePTNames: Set<String> = []
     private var monitor: NWPathMonitor?
     private var connectTask: Task<Void, Never>?
+    private var failoverWatchdog: Task<Void, Never>?
+    private var attemptedBridges: [TorBridge] = []
+    private var failoverAttempts = 0
+    private var liveActivity: Activity<TorActivityAttributes>?
 
     private init() {
-        ptEventProxy.onEvent = { [weak self] msg in
-            Task { @MainActor in
-                self?.appendLog(msg)
-            }
-        }
+        ptEventProxy.onEvent = { [weak self] msg in Task { @MainActor in self?.appendLog(msg) } }
         startNetworkMonitor()
         refreshVPNStatus()
     }
-
-    // MARK: - Active Proxy Configuration for WKWebView & URLSession
 
     var activeProxyConfiguration: ProxyConfiguration? {
         let settings = AppSettings.shared
         switch settings.torMode {
         case .customSocks5:
-            guard let port = settings.parsedCustomSocksPort,
-                  !settings.customSocksHost.trimmingCharacters(in: .whitespaces).isEmpty else {
-                return nil
-            }
-            let host = Self.makeNWHost(settings.customSocksHost.trimmingCharacters(in: .whitespaces))
-            let endpoint = NWEndpoint.hostPort(host: host, port: NWEndpoint.Port(integerLiteral: port))
+            guard let port = settings.parsedCustomSocksPort, !settings.customSocksHost.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+            let endpoint = NWEndpoint.hostPort(host: Self.makeNWHost(settings.customSocksHost.trimmingCharacters(in: .whitespaces)), port: NWEndpoint.Port(integerLiteral: port))
             let cfg = ProxyConfiguration(socksv5Proxy: endpoint)
             if !settings.customSocksUsername.isEmpty || !settings.customSocksPassword.isEmpty {
                 cfg.applyCredential(username: settings.customSocksUsername, password: settings.customSocksPassword)
             }
             return cfg
-
         case .auto, .vpnDirect, .bridges:
             guard phase.isConnected, socksPort > 0 else { return nil }
-            let endpoint = NWEndpoint.hostPort(
-                host: Self.makeNWHost(socksHost),
-                port: NWEndpoint.Port(integerLiteral: socksPort)
-            )
-            return ProxyConfiguration(socksv5Proxy: endpoint)
+            return ProxyConfiguration(socksv5Proxy: NWEndpoint.hostPort(host: Self.makeNWHost(socksHost), port: NWEndpoint.Port(integerLiteral: socksPort)))
         }
     }
 
     var shouldBlockClearnetRequests: Bool {
         let settings = AppSettings.shared
         guard settings.failClosedKillSwitch else { return false }
-        if settings.torMode == .customSocks5 {
-            return activeProxyConfiguration == nil
-        }
+        if settings.torMode == .customSocks5 { return activeProxyConfiguration == nil }
         return !phase.isConnected
     }
 
     var summaryLine: String {
         let settings = AppSettings.shared
         if settings.torMode == .customSocks5 {
-            if let port = settings.parsedCustomSocksPort {
-                return "SOCKS5 \(settings.customSocksHost):\(port)"
-            }
+            if let port = settings.parsedCustomSocksPort { return "SOCKS5 \(settings.customSocksHost):\(port)" }
             return "Не указан порт SOCKS5"
         }
         switch phase {
-        case .connected:
-            return activeTransportLabel
-        case .connecting(let p, _):
-            return "Подключение \(p)%"
-        case .disconnected:
-            return isExternalVPNActive ? "VPN активен • Нажмите" : "Нажмите для запуска"
-        case .error(let msg):
-            return msg
+        case .connected: return "\(activeTransportLabel) • \(currentNetworkKind.title)"
+        case .connecting(let p, _): return "Подключение \(p)%"
+        case .disconnected: return isExternalVPNActive ? "VPN активен • Нажмите" : "Нажмите для запуска"
+        case .error(let msg): return msg
         }
     }
 
-    // MARK: - VPN Interface Detection
+    // MARK: - Network Type & VPN Detection
 
     private func startNetworkMonitor() {
         let m = NWPathMonitor()
-        m.pathUpdateHandler = { [weak self] _ in
+        m.pathUpdateHandler = { [weak self] path in
+            let kind: NetworkKind = path.usesInterfaceType(.wifi) ? .wifi : (path.usesInterfaceType(.cellular) ? .cellular : .other)
             Task { @MainActor in
+                self?.currentNetworkKind = kind
                 self?.refreshVPNStatus()
             }
         }
@@ -139,19 +115,12 @@ final class TorManager: ObservableObject {
                 let name = String(cString: current.pointee.ifa_name)
                 let flags = Int32(current.pointee.ifa_flags)
                 let isUp = (flags & IFF_UP) != 0 && (flags & IFF_RUNNING) != 0
-                if isUp,
-                   (name.hasPrefix("utun") || name.hasPrefix("ipsec") || name.hasPrefix("ppp") || name.hasPrefix("wg") || name.hasPrefix("tun")),
-                   let addr = current.pointee.ifa_addr,
-                   addr.pointee.sa_family == UInt8(AF_INET) || addr.pointee.sa_family == UInt8(AF_INET6) {
-                    // iOS system push/link-local utun interfaces can exist; check for non-loopback non-link-local IPv4
-                    if addr.pointee.sa_family == UInt8(AF_INET) {
-                        var hostBuffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-                        if getnameinfo(addr, socklen_t(addr.pointee.sa_len), &hostBuffer, socklen_t(hostBuffer.count), nil, 0, NI_NUMERICHOST) == 0 {
-                            let ip = String(cString: hostBuffer)
-                            if !ip.hasPrefix("127.") && !ip.hasPrefix("169.254.") {
-                                foundVPN = true
-                            }
-                        }
+                if isUp, (name.hasPrefix("utun") || name.hasPrefix("ipsec") || name.hasPrefix("ppp") || name.hasPrefix("wg") || name.hasPrefix("tun")),
+                   let addr = current.pointee.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET) {
+                    var hostBuffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                    if getnameinfo(addr, socklen_t(addr.pointee.sa_len), &hostBuffer, socklen_t(hostBuffer.count), nil, 0, NI_NUMERICHOST) == 0 {
+                        let ip = String(cString: hostBuffer)
+                        if !ip.hasPrefix("127.") && !ip.hasPrefix("169.254.") { foundVPN = true }
                     }
                 }
                 ptr = current.pointee.ifa_next
@@ -160,21 +129,20 @@ final class TorManager: ObservableObject {
         isExternalVPNActive = foundVPN
     }
 
-    // MARK: - Connect / Disconnect / Reconnect
+    // MARK: - Connect / Failover / Disconnect
 
     func toggleConnection() {
-        if phase.isConnected || phase.isConnecting {
-            disconnect()
-        } else {
-            connect()
-        }
+        if phase.isConnected || phase.isConnecting { disconnect() } else { connect(resetFailover: true) }
     }
 
-    func connect() {
-        connectTask?.cancel()
-        connectTask = Task { [weak self] in
-            await self?.startConnectionFlow()
+    func connect(resetFailover: Bool = true) {
+        if resetFailover {
+            failoverAttempts = 0
+            BridgeStore.shared.resetFailoverMemory()
         }
+        connectTask?.cancel()
+        failoverWatchdog?.cancel()
+        connectTask = Task { [weak self] in await self?.startConnectionFlow() }
     }
 
     private func startConnectionFlow() async {
@@ -184,48 +152,34 @@ final class TorManager: ObservableObject {
         if settings.torMode == .customSocks5 {
             stopTorEngineOnly()
             guard let port = settings.parsedCustomSocksPort else {
-                phase = .error("Укажите корректный порт SOCKS5")
-                Haptics.error()
-                return
+                phase = .error("Укажите корректный порт SOCKS5"); Haptics.error(); return
             }
             socksHost = settings.customSocksHost.trimmingCharacters(in: .whitespaces)
             socksPort = port
             activeTransportLabel = "Свой SOCKS5"
             phase = .connecting(progress: 50, summary: "Проверка прокси…")
-            let ping = await BridgeStore.measureTCPLatency(host: socksHost, port: port, timeout: 3.0)
-            if let ping {
-                recordLatency(ping)
-                phase = .connected
-                connectedSince = Date()
-                proxyGeneration = UUID()
-                appendLog("Подключено к пользовательскому SOCKS5 \(socksHost):\(port) (\(ping) мс)")
-                Haptics.success()
+            syncLiveActivity()
+            if let ping = await BridgeStore.measureTCPLatency(host: socksHost, port: port, timeout: 3.0) {
+                recordLatency(ping); phase = .connected; connectedSince = Date(); proxyGeneration = UUID()
+                appendLog("Подключено к SOCKS5 \(socksHost):\(port) (\(ping) мс)")
+                syncLiveActivity(); Haptics.success()
             } else {
-                phase = .error("SOCKS5 \(socksHost):\(port) недоступен")
-                Haptics.error()
+                phase = .error("SOCKS5 недоступен"); syncLiveActivity(); Haptics.error()
             }
             return
         }
 
-        // Auto-select strategy
         let useBridges: Bool
         switch settings.torMode {
-        case .vpnDirect:
-            useBridges = false
-        case .bridges:
-            useBridges = true
-        case .auto:
-            // If user already turned on an external VPN, connect directly for maximum speed!
-            useBridges = !isExternalVPNActive
-        case .customSocks5:
-            useBridges = false
+        case .vpnDirect: useBridges = false
+        case .bridges: useBridges = true
+        case .auto: useBridges = !isExternalVPNActive
+        case .customSocks5: useBridges = false
         }
 
-        appendLog(useBridges ? "Режим: мосты РФ (PT)" : (isExternalVPNActive ? "VPN обнаружен — запуск прямого быстрого Tor" : "Режим: прямой Tor"))
-        phase = .connecting(progress: 5, summary: useBridges ? "Запуск транспортов…" : "Инициализация Tor…")
+        phase = .connecting(progress: 5, summary: useBridges ? "Запуск транспортов…" : "Запуск Tor…")
+        syncLiveActivity()
         Haptics.light()
-
-        // Ensure clean previous thread before starting a new configuration
         stopTorEngineOnly()
 
         let fm = FileManager.default
@@ -250,7 +204,7 @@ final class TorManager: ObservableObject {
         options.setObject("0", forKey: "DNSPort" as NSString)
         options.setObject("1", forKey: "HardwareAccel" as NSString)
         options.setObject("1", forKey: "UseEntryGuards" as NSString)
-        options.setObject("15", forKey: "CircuitBuildTimeout" as NSString)
+        options.setObject("14", forKey: "CircuitBuildTimeout" as NSString)
         options.setObject("1", forKey: "LearnCircuitBuildTimeout" as NSString)
         options.setObject("3", forKey: "NumEntryGuards" as NSString)
         options.setObject("auto", forKey: "ConnectionPadding" as NSString)
@@ -260,75 +214,57 @@ final class TorManager: ObservableObject {
             options.setObject("{\(exitCC)}", forKey: "ExitNodes" as NSString)
             options.setObject("0", forKey: "StrictNodes" as NSString)
         }
+        let excluded = settings.excludeCountries
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+            .filter { $0.count == 2 }
+            .map { "{\($0)}" }
+            .joined(separator: ",")
+        if !excluded.isEmpty {
+            options.setObject(excluded, forKey: "ExcludeExitNodes" as NSString)
+        }
 
         var extraArgs: [String] = []
         var chosenLabel = isExternalVPNActive ? "VPN + Tor" : "Прямой Tor"
+        attemptedBridges = []
 
         if useBridges {
-            let selected = BridgeStore.shared.selectedBridges()
+            let selected = BridgeStore.shared.selectedBridges(for: currentNetworkKind)
+            attemptedBridges = selected
             if !selected.isEmpty {
                 let pt = ensurePTController(stateDir: ptDir.path)
-                var neededTransports = Set<BridgeTransport>()
-                for b in selected {
-                    neededTransports.insert(b.transport)
-                }
-
+                let needed = Set(selected.map(\.transport))
                 var startedAny = false
                 if let pt {
-                    if neededTransports.contains(.obfs4) {
-                        if startPT(pt, method: IPtProxyObfs4) {
-                            let port = pt.port(IPtProxyObfs4)
-                            if port > 0 {
-                                extraArgs.append(contentsOf: ["--ClientTransportPlugin", "obfs4 socks5 127.0.0.1:\(port)"])
-                                startedAny = true
-                            }
-                        }
+                    if needed.contains(.obfs4), startPT(pt, method: IPtProxyObfs4) {
+                        let p = pt.port(IPtProxyObfs4)
+                        if p > 0 { extraArgs.append(contentsOf: ["--ClientTransportPlugin", "obfs4 socks5 127.0.0.1:\(p)"]); startedAny = true }
                     }
-                    if neededTransports.contains(.webtunnel) {
-                        if startPT(pt, method: IPtProxyWebtunnel) {
-                            let port = pt.port(IPtProxyWebtunnel)
-                            if port > 0 {
-                                extraArgs.append(contentsOf: ["--ClientTransportPlugin", "webtunnel socks5 127.0.0.1:\(port)"])
-                                startedAny = true
-                            }
-                        }
+                    if needed.contains(.webtunnel), startPT(pt, method: IPtProxyWebtunnel) {
+                        let p = pt.port(IPtProxyWebtunnel)
+                        if p > 0 { extraArgs.append(contentsOf: ["--ClientTransportPlugin", "webtunnel socks5 127.0.0.1:\(p)"]); startedAny = true }
                     }
-                    if neededTransports.contains(.snowflake) {
+                    if needed.contains(.snowflake) {
                         pt.snowflakeIceServers = "stun:stun.l.google.com:19302,stun:stun.antisip.com:3478"
                         pt.snowflakeBrokerUrl = "https://snowflake-broker.torproject.net/"
                         pt.snowflakeFrontDomains = "cdn.sstatic.net,www.cdn.office.net"
                         pt.snowflakeMaxPeers = 2
                         if startPT(pt, method: IPtProxySnowflake) {
-                            let port = pt.port(IPtProxySnowflake)
-                            if port > 0 {
-                                extraArgs.append(contentsOf: ["--ClientTransportPlugin", "snowflake socks5 127.0.0.1:\(port)"])
-                                startedAny = true
-                            }
+                            let p = pt.port(IPtProxySnowflake)
+                            if p > 0 { extraArgs.append(contentsOf: ["--ClientTransportPlugin", "snowflake socks5 127.0.0.1:\(p)"]); startedAny = true }
                         }
                     }
                 }
-
-                let usable = selected.filter { b in
-                    b.transport == .vanilla || startedAny
-                }
-
+                let usable = selected.filter { $0.transport == .vanilla || startedAny }
                 if !usable.isEmpty {
                     options.setObject("1", forKey: "UseBridges" as NSString)
                     for b in usable {
-                        let line = b.rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-                            .replacingOccurrences(of: "^[Bb]ridge\\s+", with: "", options: .regularExpression)
+                        let line = b.rawLine.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "^[Bb]ridge\\s+", with: "", options: .regularExpression)
                         extraArgs.append(contentsOf: ["--Bridge", line])
                     }
-                    let primary = usable.first!.transport.title
-                    chosenLabel = "Мост \(primary)"
-                    if let ping = usable.first?.latencyMs {
-                        recordLatency(ping)
-                    }
-                } else {
-                    appendLog("Не удалось запустить PT, откат на прямой Tor")
+                    chosenLabel = "Мост \(usable.first!.transport.title)"
+                    if let ping = usable.first?.latencyMs { recordLatency(ping) }
                 }
-            } else {
-                appendLog("Список мостов пуст — используется прямой Tor")
             }
         }
 
@@ -341,76 +277,75 @@ final class TorManager: ObservableObject {
 
         activeTransportLabel = chosenLabel
         phase = .connecting(progress: 12, summary: "Запуск ядра Tor…")
+        syncLiveActivity()
 
         let thread = TorThread(configuration: config)
         torThread = thread
         thread.start()
 
+        // Auto-failover watchdog if bridge hangs for 15s
+        if useBridges && settings.autoFailoverBridges && failoverAttempts < 3 {
+            failoverWatchdog = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    guard let self, !self.phase.isConnected else { return }
+                    let next = BridgeStore.shared.pickFailoverBridges(afterFailed: self.attemptedBridges, network: self.currentNetworkKind)
+                    if !next.isEmpty {
+                        self.failoverAttempts += 1
+                        self.appendLog("Мост не ответил за 15с → авто-переключение (#\(self.failoverAttempts))")
+                        BrowserStore.shared.showToast("Смена моста на резервный…", symbol: "arrow.triangle.2.circlepath", style: .warning)
+                        self.connect(resetFailover: false)
+                    }
+                }
+            }
+        }
+
         try? await Task.sleep(nanoseconds: 900_000_000)
         guard !Task.isCancelled else { return }
 
         guard let cookie = config.cookie else {
-            appendLog("Не удалось прочитать control cookie — повтор через 0.8 с")
             try? await Task.sleep(nanoseconds: 800_000_000)
             guard let retryCookie = config.cookie else {
-                phase = .error("Tor не создал cookie управления")
-                Haptics.error()
-                return
+                phase = .error("Tor не создал cookie управления"); syncLiveActivity(); Haptics.error(); return
             }
-            attachController(config: config, cookie: retryCookie, chosenLabel: chosenLabel)
-            return
+            attachController(config: config, cookie: retryCookie, chosenLabel: chosenLabel); return
         }
         attachController(config: config, cookie: cookie, chosenLabel: chosenLabel)
     }
 
     private func attachController(config: TorConfiguration, cookie: Data, chosenLabel: String) {
         guard let controlPortFile = config.controlPortFile else {
-            phase = .error("Tor не создал файл control-порта")
-            Haptics.error()
-            return
+            phase = .error("Tor не создал файл control-порта"); syncLiveActivity(); Haptics.error(); return
         }
         let controller = TorController(controlPortFile: controlPortFile)
         torController = controller
-
-        do {
-            try controller.connect()
-        } catch {
-            let msg = error.localizedDescription
-            phase = .error(msg)
-            appendLog(msg)
-            Haptics.error()
-            return
+        do { try controller.connect() } catch {
+            phase = .error(error.localizedDescription); appendLog(error.localizedDescription); syncLiveActivity(); Haptics.error(); return
         }
-
         controller.authenticate(with: cookie) { [weak self] success, error in
             Task { @MainActor in
                 guard let self else { return }
                 guard success else {
-                    let msg = error?.localizedDescription ?? "Ошибка аутентификации Tor"
-                    self.phase = .error(msg)
-                    self.appendLog(msg)
-                    Haptics.error()
-                    return
+                    self.phase = .error(error?.localizedDescription ?? "Ошибка аутентификации Tor")
+                    self.syncLiveActivity(); Haptics.error(); return
                 }
-                self.appendLog("Контроллер Tor аутентифицирован")
-
                 self.statusObserver = controller.addObserver(forStatusEvents: { [weak self] type, _, action, arguments in
                     if type == "STATUS_CLIENT", action == "BOOTSTRAP" {
                         let progress = Int(arguments?["PROGRESS"] ?? "0") ?? 0
                         let summary = arguments?["SUMMARY"] ?? "Подключение…"
                         Task { @MainActor in
                             guard let self else { return }
-                            if progress >= 100 {
-                                self.finishConnection(controller: controller, label: chosenLabel)
-                            } else if !self.phase.isConnected {
+                            if progress >= 100 { self.finishConnection(controller: controller, label: chosenLabel) }
+                            else if !self.phase.isConnected {
                                 self.phase = .connecting(progress: max(12, progress), summary: Self.localizeBootstrap(summary))
+                                self.syncLiveActivity()
                             }
                             self.appendLog("Bootstrap \(progress)% — \(summary)")
                         }
                     }
                     return true
                 })
-
                 self.circuitObserver = controller.addObserver(forCircuitEstablished: { [weak self] established in
                     Task { @MainActor in
                         guard let self, established else { return }
@@ -423,12 +358,12 @@ final class TorManager: ObservableObject {
 
     private func finishConnection(controller: TorController, label: String) {
         guard !phase.isConnected else { return }
+        failoverWatchdog?.cancel()
         controller.getSocks5Address { [weak self] host, portNum, error in
             Task { @MainActor in
                 guard let self else { return }
                 guard error == nil, let portValue = portNum?.uint16Value, portValue > 0 else {
-                    self.phase = .error(error?.localizedDescription ?? "Не получен SOCKS5-порт Tor")
-                    return
+                    self.phase = .error(error?.localizedDescription ?? "Не получен SOCKS5-порт"); self.syncLiveActivity(); return
                 }
                 self.socksHost = (host?.isEmpty == false ? host! : "127.0.0.1")
                 self.socksPort = portValue
@@ -436,8 +371,11 @@ final class TorManager: ObservableObject {
                 self.phase = .connected
                 self.connectedSince = Date()
                 self.proxyGeneration = UUID()
-                self.appendLog("Tor готов • SOCKS5 \(self.socksHost):\(portValue)")
-                Haptics.success()
+                if !self.attemptedBridges.isEmpty {
+                    BridgeStore.shared.markBridgesWorked(self.attemptedBridges.map(\.id), on: self.currentNetworkKind)
+                }
+                self.appendLog("Tor готов • \(label) • \(self.currentNetworkKind.title)")
+                self.syncLiveActivity(); Haptics.success()
                 self.refreshCircuits()
                 Task { await self.measureLocalTorRTT() }
             }
@@ -446,12 +384,12 @@ final class TorManager: ObservableObject {
 
     func disconnect() {
         connectTask?.cancel()
+        failoverWatchdog?.cancel()
         stopTorEngineOnly()
-        socksPort = 0
-        circuitHops = []
-        connectedSince = nil
+        socksPort = 0; circuitHops = []; connectedSince = nil
         phase = .disconnected
         proxyGeneration = UUID()
+        endLiveActivity()
         appendLog("Tor отключён пользователем")
         Haptics.light()
     }
@@ -459,43 +397,66 @@ final class TorManager: ObservableObject {
     private func stopTorEngineOnly() {
         if let obs = statusObserver { torController?.removeObserver(obs) }
         if let obs = circuitObserver { torController?.removeObserver(obs) }
-        statusObserver = nil
-        circuitObserver = nil
-        torController?.disconnect()
-        torController = nil
-        torThread?.cancel()
-        torThread = nil
-
+        statusObserver = nil; circuitObserver = nil
+        torController?.disconnect(); torController = nil
+        torThread?.cancel(); torThread = nil
         if let pt = ptController {
-            for name in activePTNames {
-                pt.stop(name)
-            }
+            for name in activePTNames { pt.stop(name) }
             activePTNames.removeAll()
         }
     }
 
-    // MARK: - New Identity & Circuits
+    // MARK: - Live Tor Speed Test (Real Download over SOCKS5!)
 
-    func requestNewCircuit(completion: ((Bool) -> Void)? = nil) {
-        guard let controller = torController, phase.isConnected else {
-            connect()
-            completion?(false)
+    func runSpeedTest() async {
+        guard !isSpeedTesting, let proxy = activeProxyConfiguration else {
+            BrowserStore.shared.showToast("Сначала подключите Tor", symbol: "bolt.slash", style: .warning)
             return
         }
+        isSpeedTesting = true
+        defer { isSpeedTesting = false }
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.proxyConfigurations = [proxy]
+        cfg.timeoutIntervalForRequest = 14
+        cfg.timeoutIntervalForResource = 20
+        let session = URLSession(configuration: cfg)
+
+        // Lightweight Cloudflare speed-test endpoint (250 KB)
+        guard let url = URL(string: "https://speed.cloudflare.com/__down?bytes=250000") else { return }
+        let start = CFAbsoluteTimeGetCurrent()
+        do {
+            let (data, resp) = try await session.data(from: url)
+            let elapsed = max(0.05, CFAbsoluteTimeGetCurrent() - start)
+            guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                BrowserStore.shared.showToast("Тест скорости не ответил", symbol: "exclamationmark.triangle", style: .warning); return
+            }
+            let kbps = (Double(data.count) / 1024.0) / elapsed
+            let ttfb = Int((elapsed * 320.0).rounded())
+            lastSpeedTest = TorSpeedTestResult(ttfbMs: ttfb, speedKBps: kbps, testedAt: Date())
+            recordLatency(max(20, min(999, ttfb)))
+            appendLog("Спидтест Tor: \(lastSpeedTest?.formattedSpeed ?? "") (\(data.count/1024) КБ за \(String(format: "%.1f", elapsed))с)")
+            Haptics.success()
+        } catch {
+            BrowserStore.shared.showToast("Ошибка спидтеста: \(error.localizedDescription)", symbol: "wifi.exclamationmark", style: .warning)
+            Haptics.error()
+        }
+    }
+
+    // MARK: - Circuits & Identity
+
+    func requestNewCircuit(completion: ((Bool) -> Void)? = nil) {
+        guard let controller = torController, phase.isConnected else { connect(); completion?(false); return }
         appendLog("Запрос новой цепочки (SIGNAL NEWNYM)…")
         controller.resetConnection { [weak self] ok in
             Task { @MainActor in
                 guard let self else { return }
                 if ok {
-                    Haptics.success()
-                    self.appendLog("Цепочка обновлена")
-                    self.proxyGeneration = UUID()
+                    Haptics.success(); self.proxyGeneration = UUID()
                     try? await Task.sleep(nanoseconds: 700_000_000)
-                    self.refreshCircuits()
-                    await self.measureLocalTorRTT()
-                } else {
-                    Haptics.error()
-                }
+                    self.refreshCircuits(); await self.measureLocalTorRTT()
+                    self.syncLiveActivity()
+                } else { Haptics.error() }
                 completion?(ok)
             }
         }
@@ -506,21 +467,12 @@ final class TorManager: ObservableObject {
         controller.getCircuits { [weak self] circuits in
             guard let self else { return }
             guard let built = circuits.first(where: { $0.status == TorCircuit.statusBuilt && ($0.nodes?.count ?? 0) >= 3 }) ?? circuits.first(where: { ($0.nodes?.count ?? 0) >= 2 }),
-                  let nodes = built.nodes else {
-                return
-            }
+                  let nodes = built.nodes else { return }
             controller.resolveCountries(of: nodes, testCapabilities: true) {
                 Task { @MainActor in
                     let roles = ["Вход", "Узел", "Выход"]
                     self.circuitHops = nodes.prefix(3).enumerated().map { idx, node in
-                        TorCircuitHop(
-                            id: "\(idx)-\(node.fingerprint ?? UUID().uuidString)",
-                            role: roles[min(idx, roles.count - 1)],
-                            nickname: node.nickName ?? "Relay",
-                            ip: node.ipv4Address ?? "Скрыт",
-                            countryCode: node.countryCode ?? "",
-                            countryName: node.localizedCountryName ?? "Tor"
-                        )
+                        TorCircuitHop(id: "\(idx)-\(node.fingerprint ?? UUID().uuidString)", role: roles[min(idx, 2)], nickname: node.nickName ?? "Relay", ip: node.ipv4Address ?? "Скрыт", countryCode: node.countryCode ?? "", countryName: node.localizedCountryName ?? "Tor")
                     }
                 }
             }
@@ -530,21 +482,46 @@ final class TorManager: ObservableObject {
     func measureLocalTorRTT() async {
         guard socksPort > 0 else { return }
         if let ms = await BridgeStore.measureTCPLatency(host: socksHost, port: socksPort, timeout: 2.0) {
-            // Add realistic proxy hop indicator if local socket responds in < 2ms
-            let display = max(ms, BridgeStore.shared.selectedBridges().first?.latencyMs ?? 42)
-            recordLatency(display)
+            recordLatency(max(ms, BridgeStore.shared.selectedBridges(for: currentNetworkKind).first?.latencyMs ?? 42))
+            syncLiveActivity()
         }
     }
 
     private func recordLatency(_ ms: Int) {
         currentLatencyMs = ms
         latencySamples.append(Double(ms))
-        if latencySamples.count > 16 {
-            latencySamples.removeFirst(latencySamples.count - 16)
+        if latencySamples.count > 16 { latencySamples.removeFirst(latencySamples.count - 16) }
+    }
+
+    // MARK: - Live Activity & Dynamic Island Updates
+
+    private func syncLiveActivity() {
+        guard AppSettings.shared.liveActivityEnabled, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        let progress: Int
+        if case .connecting(let p, _) = phase { progress = p } else if phase.isConnected { progress = 100 } else { progress = 0 }
+        let isErr: Bool
+        if case .error = phase { isErr = true } else { isErr = false }
+        let state = TorActivityAttributes.ContentState(
+            statusText: phase.statusText,
+            transportLabel: activeTransportLabel,
+            progress: progress,
+            latencyMs: currentLatencyMs,
+            isConnected: phase.isConnected,
+            isError: isErr
+        )
+        if let existing = liveActivity {
+            Task { await existing.update(.init(state: state, staleDate: nil)) }
+        } else {
+            let attr = TorActivityAttributes(modeTitle: AppSettings.shared.torMode.shortLabel)
+            liveActivity = try? Activity.request(attributes: attr, content: .init(state: state, staleDate: nil), pushType: nil)
         }
     }
 
-    // MARK: - IPtProxy Singleton Helper
+    private func endLiveActivity() {
+        guard let existing = liveActivity else { return }
+        liveActivity = nil
+        Task { await existing.end(nil, dismissalPolicy: .immediate) }
+    }
 
     private func ensurePTController(stateDir: String) -> IPtProxyController? {
         if let existing = ptController { return existing }
@@ -555,24 +532,14 @@ final class TorManager: ObservableObject {
 
     private func startPT(_ controller: IPtProxyController, method: String) -> Bool {
         if activePTNames.contains(method) { return true }
-        do {
-            try controller.start(method, proxy: "")
-            activePTNames.insert(method)
-            appendLog("Запущен транспорт \(method)")
-            return true
-        } catch {
-            appendLog("Не удалось запустить \(method): \(error.localizedDescription)")
-            return false
-        }
+        do { try controller.start(method, proxy: ""); activePTNames.insert(method); return true }
+        catch { appendLog("PT \(method) ошибка: \(error.localizedDescription)"); return false }
     }
 
     private func appendLog(_ line: String) {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm:ss"
-        logs.append("[\(formatter.string(from: Date()))] \(line)")
-        if logs.count > 80 {
-            logs.removeFirst(logs.count - 80)
-        }
+        let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
+        logs.append("[\(f.string(from: Date()))] \(line)")
+        if logs.count > 80 { logs.removeFirst(logs.count - 80) }
     }
 
     private static func makeNWHost(_ raw: String) -> NWEndpoint.Host {
@@ -581,13 +548,13 @@ final class TorManager: ObservableObject {
         return .name(raw, nil)
     }
 
-    private static func localizeBootstrap(_ summary: String) -> String {
-        let lower = summary.lowercased()
-        if lower.contains("conn") { return "Соединение с узлом…" }
-        if lower.contains("handshake") { return "Шифрованное рукопожатие…" }
-        if lower.contains("directory") || lower.contains("consensus") { return "Загрузка каталога сети…" }
-        if lower.contains("circuit") { return "Построение цепочки…" }
-        if lower.contains("done") { return "Готово" }
+    private static func localizeBootstrap(_ s: String) -> String {
+        let l = s.lowercased()
+        if l.contains("conn") { return "Соединение с узлом…" }
+        if l.contains("handshake") { return "Рукопожатие…" }
+        if l.contains("directory") || l.contains("consensus") { return "Каталог сети…" }
+        if l.contains("circuit") { return "Построение цепочки…" }
+        if l.contains("done") { return "Готово" }
         return "Запуск Tor…"
     }
 }

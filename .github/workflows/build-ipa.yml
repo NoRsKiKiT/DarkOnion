@@ -83,7 +83,8 @@ jobs:
           cp -R "$APP_PATH" build/Payload/
           # Remove any embedded provisioning/signature leftovers so Sideloadly signs cleanly
           rm -rf build/Payload/DarkOnion.app/_CodeSignature
-          rm -f build/Payload/DarkOnion.app/embedded.mobileprovision
+          find build/Payload/DarkOnion.app/PlugIns -name "_CodeSignature" -type d -exec rm -rf {} + 2>/dev/null || true
+          find build/Payload/DarkOnion.app -name "embedded.mobileprovision" -delete 2>/dev/null || true
           cd build && zip -r -y DarkOnion.ipa Payload
           ls -lh DarkOnion.ipa
 
@@ -101,6 +102,6 @@ jobs:
           TAG="latest"
           gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
           gh release create "$TAG" build/DarkOnion.ipa \
-            --title "DarkOnion iOS (Sideloadly IPA)" \
-            --notes "Автосборка DarkOnion для установки через Sideloadly (iOS 17.0+, оптимизировано для iPhone 12–17, pure OLED #000000, Tor 0.4.9.18 + obfs4/WebTunnel/Snowflake, Face ID папка porno)." \
+            --title "DarkOnion v1.1.0 iOS (Sideloadly IPA)" \
+            --notes "DarkOnion v1.1.0: AdBlock Premium + анти-редирект, блокировщик cookie-баннеров, переводчик текста на фото (Vision OCR), спидтест Tor, авто-переключение мостов с памятью Wi-Fi/LTE, выбор страны выхода, оффлайн-архив (.webarchive и фото), видео HUD (±10с, скорость, PiP, яркость, замок), мульти-теги в porno, маскировка (Калькулятор/Заметки), жест паники, светлая/тёмная/OLED темы, обои из Фото + параллакс, RU/EN и Widget + Dynamic Island." \
             --latest

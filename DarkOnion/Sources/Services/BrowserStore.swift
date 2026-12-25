@@ -13,6 +13,7 @@ final class BrowserStore: ObservableObject {
     @Published var favorites: [FavoriteItem] = []
     @Published var history: [HistoryEntry] = []
     @Published var vaultCollections: [VaultCollection] = []
+    @Published var vaultTags: [VaultTag] = []
 
     // Live UI state for active web page
     @Published var isLoading: Bool = false
@@ -25,20 +26,29 @@ final class BrowserStore: ObservableObject {
     @Published var showFindInPage: Bool = false
     @Published var findQuery: String = ""
     @Published var findStatusText: String = ""
+    @Published var showVideoHUD: Bool = false
+    @Published var videoLocked: Bool = false
+    @Published var videoBrightnessBoost: Bool = false
+    @Published var videoSpeed: Double = 1.0
 
     // Modals & sheets
     @Published var showTorSheet: Bool = false
     @Published var showBridgesSheet: Bool = false
     @Published var showTabsOverview: Bool = false
+    @Published var showTabSearch: Bool = false
     @Published var showSettings: Bool = false
     @Published var showBookmarksSheet: Bool = false
     @Published var showAddFavoriteSheet: Bool = false
     @Published var editingFavorite: FavoriteItem?
     @Published var showPageMenu: Bool = false
+    @Published var showPerSiteSheet: Bool = false
     @Published var showSiteSecurity: Bool = false
     @Published var showReaderMode: Bool = false
     @Published var readerTitle: String = ""
     @Published var readerBlocks: [String] = []
+    @Published var showOCRTranslator: Bool = false
+    @Published var ocrExtractedText: String = ""
+    @Published var showOfflineArchive: Bool = false
     @Published var showQRScanner: Bool = false
     @Published var showDownloadsSheet: Bool = false
     @Published var showHistorySheet: Bool = false
@@ -48,7 +58,7 @@ final class BrowserStore: ObservableObject {
     @Published var toast: ToastMessage?
     private var toastTask: Task<Void, Never>?
 
-    // Snapshots cache for tab switcher (in-memory only, never leaks vault screenshots to disk!)
+    // Snapshots cache for tab switcher (in-memory only)
     @Published var tabSnapshots: [UUID: UIImage] = [:]
 
     // Weak command hooks to active WebView
@@ -59,6 +69,11 @@ final class BrowserStore: ObservableObject {
     var navigateCommand: ((URL) -> Void)?
     var findCommand: ((String, Bool) -> Void)?
     var extractReaderCommand: ((@escaping (String, [String]) -> Void) -> Void)?
+    var saveOfflineArchiveCommand: (() -> Void)?
+    var extractImagesForOCRCommand: ((@escaping ([URL]) -> Void) -> Void)?
+    var videoSeekCommand: ((Double) -> Void)?
+    var videoSpeedCommand: ((Double) -> Void)?
+    var videoPiPCommand: (() -> Void)?
     var toggleDarkCSSCommand: ((Bool) -> Void)?
     var clearFindCommand: (() -> Void)?
 
@@ -69,6 +84,7 @@ final class BrowserStore: ObservableObject {
     private let favoritesKey = "DarkOnion.Favorites.v1"
     private let historyKey = "DarkOnion.History.v1"
     private let collectionsKey = "DarkOnion.VaultCollections.v1"
+    private let tagsKey = "DarkOnion.VaultTags.v1"
 
     private init() {
         loadAll()
@@ -82,6 +98,10 @@ final class BrowserStore: ObservableObject {
                 VaultCollection(name: "Позже", icon: "bookmark.fill", colorHex: "FBBF24")
             ]
             saveCollections()
+        }
+        if vaultTags.isEmpty {
+            vaultTags = VaultTag.defaults
+            saveTags()
         }
         if tabs(for: .regular).isEmpty {
             let startTab = TabItem(scope: .regular, title: "DarkOnion", urlString: nil)
