@@ -1,0 +1,18 @@
+# Xcode & Build
+build/
+.spm-cache/
+DerivedData/
+*.xcodeproj/
+*.xcworkspace/
+*.ipa
+*.dSYM.zip
+*.dSYM
+*.xcuserstate
+xcuserdata/
+
+# Downloaded GeoIP during CI
+DarkOnion/Resources/geoip
+DarkOnion/Resources/geoip6
+
+# macOS
+.DS_Store

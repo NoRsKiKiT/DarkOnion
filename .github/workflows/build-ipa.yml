@@ -1,0 +1,106 @@
+name: Build DarkOnion IPA (Sideloadly)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    name: Build Unsigned iOS IPA
+    runs-on: macos-26
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 26.6
+        run: |
+          if [ -d "/Applications/Xcode_26.6.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_26.6.app
+          elif [ -d "/Applications/Xcode.app" ]; then
+            sudo xcode-select -s /Applications/Xcode.app
+          fi
+          xcodebuild -version
+          swift --version
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Fetch latest Tor GeoIP databases
+        run: |
+          mkdir -p DarkOnion/Resources
+          curl -fsSL --retry 3 "https://gitlab.torproject.org/tpo/core/tor/-/raw/main/src/config/geoip" -o DarkOnion/Resources/geoip || echo "geoip fetch skipped"
+          curl -fsSL --retry 3 "https://gitlab.torproject.org/tpo/core/tor/-/raw/main/src/config/geoip6" -o DarkOnion/Resources/geoip6 || echo "geoip6 fetch skipped"
+          ls -lh DarkOnion/Resources/geoip* 2>/dev/null || true
+
+      - name: Generate Xcode project
+        run: |
+          xcodegen generate
+          ls -la DarkOnion.xcodeproj
+
+      - name: Resolve Swift Package dependencies
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project DarkOnion.xcodeproj \
+            -scheme DarkOnion \
+            -clonedSourcePackagesDir .spm-cache
+
+      - name: Build DarkOnion (Release, unsigned arm64)
+        run: |
+          xcodebuild build \
+            -project DarkOnion.xcodeproj \
+            -scheme DarkOnion \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            -clonedSourcePackagesDir .spm-cache \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES
+
+      - name: Package Sideloadly-ready IPA
+        run: |
+          APP_PATH=$(find build/DerivedData/Build/Products/Release-iphoneos -name "DarkOnion.app" -type d | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "ERROR: DarkOnion.app not found!"
+            exit 1
+          fi
+          echo "Found app bundle at: $APP_PATH"
+          rm -rf build/Payload build/DarkOnion.ipa
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+          # Remove any embedded provisioning/signature leftovers so Sideloadly signs cleanly
+          rm -rf build/Payload/DarkOnion.app/_CodeSignature
+          rm -f build/Payload/DarkOnion.app/embedded.mobileprovision
+          cd build && zip -r -y DarkOnion.ipa Payload
+          ls -lh DarkOnion.ipa
+
+      - name: Upload DarkOnion.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DarkOnion-iOS-IPA
+          path: build/DarkOnion.ipa
+          retention-days: 90
+
+      - name: Publish rolling GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="latest"
+          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" build/DarkOnion.ipa \
+            --title "DarkOnion iOS (Sideloadly IPA)" \
+            --notes "Автосборка DarkOnion для установки через Sideloadly (iOS 17.0+, оптимизировано для iPhone 12–17, pure OLED #000000, Tor 0.4.9.18 + obfs4/WebTunnel/Snowflake, Face ID папка porno)." \
+            --latest

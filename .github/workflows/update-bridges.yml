@@ -1,0 +1,79 @@
+name: Update RU Tor Bridges
+
+on:
+  schedule:
+    - cron: '0 */12 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-bridges:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Fetch and validate fresh RU Tor bridges
+        run: |
+          python3 - << 'PY'
+          import urllib.request, os
+
+          urls = {
+              "WEBTUNNEL": "https://gitlab.com/igareck/vpn-configs-for-russia/-/raw/main/TOR-BRIDGES/TOR_BRIDGES_WEBTUNNEL.txt",
+              "OBFS4": "https://gitlab.com/igareck/vpn-configs-for-russia/-/raw/main/TOR-BRIDGES/TOR_BRIDGES_OBFS4.txt",
+              "TOP100": "https://gitlab.com/igareck/vpn-configs-for-russia/-/raw/main/TOR-BRIDGES/TOR_BRIDGES_TOP100.txt",
+          }
+
+          def fetch(u):
+              req = urllib.request.Request(u, headers={"User-Agent": "DarkOnionBridgeBot/1.0"})
+              with urllib.request.urlopen(req, timeout=20) as r:
+                  return r.read().decode("utf-8", errors="ignore")
+
+          def parse(text, limit):
+              out, seen = [], set()
+              for line in text.splitlines():
+                  s = line.strip()
+                  if not s or s.startswith("#"):
+                      continue
+                  if s.lower().startswith("bridge "):
+                      s = s[7:].strip()
+                  if s not in seen:
+                      seen.add(s)
+                      out.append(s)
+                  if len(out) >= limit:
+                      break
+              return out
+
+          wt = parse(fetch(urls["WEBTUNNEL"]), 15)
+          obfs4 = parse(fetch(urls["OBFS4"]), 45)
+          top = [l for l in parse(fetch(urls["TOP100"]), 100) if not l.startswith(("obfs4 ", "webtunnel ", "snowflake "))][:15]
+
+          if not obfs4:
+              raise SystemExit("No obfs4 bridges fetched — aborting update.")
+
+          out_path = "DarkOnion/Resources/bridges_ru.txt"
+          with open(out_path, "w", encoding="utf-8") as f:
+              f.write("# DarkOnion built-in RU Tor bridges seed\n")
+              f.write("# Source: igareck/vpn-configs-for-russia (auto-updated)\n\n")
+              f.write("# --- WEBTUNNEL ---\n")
+              for l in wt: f.write(l + "\n")
+              f.write("\n# --- OBFS4 (RU TESTED) ---\n")
+              for l in obfs4: f.write(l + "\n")
+              f.write("\n# --- VANILLA (DIRECT/VPN FALLBACK) ---\n")
+              for l in top: f.write(l + "\n")
+          print(f"Updated: {len(wt)} webtunnel, {len(obfs4)} obfs4, {len(top)} vanilla")
+          PY
+
+      - name: Commit updated bridges if changed
+        run: |
+          if ! git diff --quiet DarkOnion/Resources/bridges_ru.txt; then
+            git config user.name "DarkOnion Bot"
+            git config user.email "actions@users.noreply.github.com"
+            git add DarkOnion/Resources/bridges_ru.txt
+            git commit -m "chore: update RU Tor bridges seed"
+            git push
+          else
+            echo "No changes in bridges_ru.txt"
+          fi
