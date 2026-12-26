@@ -22,78 +22,214 @@ struct SettingsView: View {
     private var bg: Color { ThemePalette.background(mode: settings.themeMode) }
     private var textPrimary: Color { ThemePalette.primaryText(highContrast: settings.highContrastText) }
     private var textSecondary: Color { ThemePalette.secondaryText(highContrast: settings.highContrastText) }
+    private var isLight: Bool { settings.themeMode == .light }
 
-    private var torStatusLine: String {
+    private var torStatusBadgeText: String {
         if tor.phase.isConnected {
-            let vpn = tor.isExternalVPNActive ? " • VPN" : ""
-            return "\(settings.torMode.shortLabel) • \(tor.currentLatencyMs) мс\(vpn)"
+            return tor.currentLatencyMs > 0 ? L10n.t("\(tor.currentLatencyMs) мс", "\(tor.currentLatencyMs) ms") : L10n.t("Вкл", "On")
         }
-        return tor.isExternalVPNActive ? L10n.t("VPN активен • Tor выкл", "VPN active • Tor off") : tor.phase.statusText
+        if case .connecting(let p, _) = tor.phase { return "\(p)%" }
+        if tor.isExternalVPNActive { return "VPN" }
+        return L10n.t("Выкл", "Off")
+    }
+
+    private var torStatusDotColor: Color {
+        switch tor.phase {
+        case .connected: return ThemePalette.online
+        case .connecting: return ThemePalette.warning
+        case .error: return ThemePalette.danger
+        case .disconnected: return tor.isExternalVPNActive ? Color(hex: "0A84FF") : textSecondary.opacity(0.45)
+        }
     }
 
     var body: some View {
         NavigationStack {
             List {
-                // Compact Telegram-style App Header
+                // Safari-style clean brand banner row
+                Section {
+                    HStack(spacing: 14) {
+                        Image(settings.selectedAppIcon.previewAsset)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 52, height: 52)
+                            .clipShape(RoundedRectangle(cornerRadius: 12.5, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12.5, style: .continuous)
+                                    .strokeBorder(isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.16), lineWidth: 0.7)
+                            )
+                        VStack(alignment: .leading, spacing: 2.5) {
+                            Text(settings.effectiveDisguiseLabel)
+                                .font(ThemePalette.uiFont(19, weight: .semibold))
+                                .foregroundStyle(textPrimary)
+                            Text(L10n.t("Приватный браузер • WebKit + Tor", "Private browser • WebKit + Tor"))
+                                .font(ThemePalette.uiFont(12.5))
+                                .foregroundStyle(textSecondary)
+                        }
+                        Spacer()
+                        Text("V 1.0")
+                            .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(textSecondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(Capsule().fill(isLight ? Color.black.opacity(0.05) : Color.white.opacity(0.08)))
+                    }
+                    .padding(.vertical, 4)
+                    .listRowBackground(rowBg)
+                }
+
+                // 1. SEARCH & TRANSLATION (top priority like Safari)
+                Section {
+                    HStack(spacing: 12) {
+                        safariIcon("magnifyingglass", Color(hex: "0A84FF"))
+                        Picker(L10n.t("Поисковая система", "Search Engine"), selection: $settings.defaultSearchEngine) {
+                            ForEach(SearchEngine.selectableSearchEngines) { eng in
+                                Text(eng.isOnion ? "\(eng.title) (.onion)" : eng.title).tag(eng)
+                            }
+                        }
+                        .tint(textSecondary)
+                    }
+                    .listRowBackground(rowBg)
+
+                    HStack(spacing: 12) {
+                        safariIcon("translate", Color(hex: "5856D6"))
+                        Picker(L10n.t("Язык перевода", "Translation Language"), selection: $settings.translationTarget) {
+                            ForEach(TranslationLanguage.allCases) { lang in
+                                Text(lang.title).tag(lang)
+                            }
+                        }
+                        .tint(textSecondary)
+                    }
+                    .listRowBackground(rowBg)
+                } header: {
+                    Text(L10n.t("ПОИСК И ПЕРЕВОД", "SEARCH & TRANSLATION"))
+                } footer: {
+                    Text(L10n.t("Перевод сайтов и комиксов запускается через значок щита в нижней панели.", "Page and comic translation is launched from the shield icon in the bottom bar."))
+                }
+
+                // 2. TOR & NETWORK
                 Section {
                     Button {
                         Haptics.light()
                         showTorModal = true
                     } label: {
-                        HStack(spacing: 14) {
-                            Image(settings.selectedAppIcon.previewAsset)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: 54, height: 54)
-                                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.7))
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(settings.effectiveDisguiseLabel)
-                                    .font(ThemePalette.uiFont(19, weight: .semibold))
-                                    .foregroundStyle(textPrimary)
-                                HStack(spacing: 6) {
-                                    Circle()
-                                        .fill(tor.phase.isConnected ? ThemePalette.online : (tor.isExternalVPNActive ? Color(hex: "0A84FF") : textSecondary.opacity(0.6)))
-                                        .frame(width: 7, height: 7)
-                                    Text(torStatusLine)
-                                        .font(ThemePalette.uiFont(13))
-                                        .foregroundStyle(textSecondary)
-                                        .lineLimit(1)
-                                }
-                            }
+                        HStack(spacing: 12) {
+                            safariIcon("shield.lefthalf.filled", Color(hex: "7C5CFF"))
+                            Text(L10n.t("Tor и сеть", "Tor & Network"))
+                                .font(ThemePalette.uiFont(15.5))
+                                .foregroundStyle(textPrimary)
                             Spacer()
+                            HStack(spacing: 6) {
+                                Circle().fill(torStatusDotColor).frame(width: 7.5, height: 7.5)
+                                Text(torStatusBadgeText)
+                                    .font(ThemePalette.uiFont(14))
+                                    .foregroundStyle(textSecondary)
+                            }
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.secondary.opacity(0.55))
+                                .foregroundStyle(.secondary.opacity(0.5))
                         }
-                        .padding(.vertical, 4)
                     }
                     .listRowBackground(rowBg)
+
+                    Button {
+                        Haptics.light()
+                        showBridgesModal = true
+                    } label: {
+                        safariNavRow("antenna.radiowaves.left.and.right", Color(hex: "0EA5A4"),
+                                     L10n.t("Мосты и пинг", "Bridges & Ping"),
+                                     "\(bridgeStore.bridges.filter(\.isSelected).count) / \(bridgeStore.bridges.count)")
+                    }
+                    .listRowBackground(rowBg)
+
+                    HStack(spacing: 12) {
+                        safariIcon("bolt.fill", Color(hex: "30B866"))
+                        Toggle(L10n.t("Подключать Tor при запуске", "Connect Tor on launch"), isOn: $settings.autoConnectTor)
+                            .font(ThemePalette.uiFont(15.5))
+                            .tint(Color(hex: "30B866"))
+                    }
+                    .listRowBackground(rowBg)
+                } header: {
+                    Text(L10n.t("СЕТЬ И TOR", "NETWORK & TOR"))
+                } footer: {
+                    Text(tor.isExternalVPNActive
+                         ? L10n.t("Обнаружен активный VPN — режим «Авто» подберёт оптимальный маршрут.", "External VPN detected — Auto mode picks the fastest route.")
+                         : L10n.t("Если провайдер ограничивает Tor, выберите «Мосты» или «Snowflake» внутри «Tor и сеть».", "If Tor is throttled, pick Bridges or Snowflake inside Tor & Network."))
                 }
 
-                // Group 1: Network (compact, Telegram-style)
-                Section {
-                    Button { showTorModal = true } label: {
-                        compactRow("shield.lefthalf.filled", Color(hex: "7C5CBF"),
-                                   L10n.t("Tor и сеть", "Tor & Network"),
-                                   tor.phase.isConnected ? "\(tor.currentLatencyMs) мс" : tor.phase.statusText)
-                    }
-                    .listRowBackground(rowBg)
-
-                    Button { showBridgesModal = true } label: {
-                        compactRow("antenna.radiowaves.left.and.right", Color(hex: "0A84FF"),
-                                   L10n.t("Мосты и пинг", "Bridges & Ping"),
-                                   "\(bridgeStore.bridges.count)")
-                    }
-                    .listRowBackground(rowBg)
-                }
-
-                // Group 2: Core Browser, Security & Privacy
+                // 3. GENERAL (Safari core)
                 Section {
                     NavigationLink { generalSettingsSubmenu } label: {
-                        compactRow("globe", Color(hex: "5E5CE6"),
+                        compactRow("safari.fill", Color(hex: "0A84FF"),
                                    L10n.t("Основные", "General"),
                                    settings.language.title, showChevron: false)
+                    }
+                    .listRowBackground(rowBg)
+
+                    HStack(spacing: 12) {
+                        safariIcon("arrow.up.and.down", Color(hex: "636366"))
+                        Toggle(L10n.t("Скрывать панель при прокрутке", "Compact bar on scroll"), isOn: $settings.autoHideBarOnScroll)
+                            .font(ThemePalette.uiFont(15.5))
+                    }
+                    .listRowBackground(rowBg)
+
+                    Button {
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { browser.showDownloadsSheet = true }
+                    } label: {
+                        safariNavRow("arrow.down.circle.fill", Color(hex: "0A84FF"),
+                                     L10n.t("Загрузки", "Downloads"), nil)
+                    }
+                    .listRowBackground(rowBg)
+
+                    Button {
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { browser.showHistorySheet = true }
+                    } label: {
+                        safariNavRow("clock.arrow.circlepath", Color(hex: "8E8E93"),
+                                     L10n.t("История", "History"), nil)
+                    }
+                    .listRowBackground(rowBg)
+
+                    Button {
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { browser.showOfflineArchive = true }
+                    } label: {
+                        safariNavRow("tray.full.fill", Color(hex: "14B8A6"),
+                                     L10n.t("Оффлайн-архив", "Offline Archive"),
+                                     "\(archive.items.count)")
+                    }
+                    .listRowBackground(rowBg)
+                } header: {
+                    Text(L10n.t("ОБЩИЕ", "GENERAL"))
+                }
+
+                // 4. PRIVACY & SECURITY (Safari-style inline quick toggles)
+                Section {
+                    NavigationLink { privacySettingsSubmenu } label: {
+                        compactRow("hand.raised.fill", Color(hex: "E5484D"),
+                                   L10n.t("Приватность и AdBlock", "Privacy & AdBlock"),
+                                   settings.adBlockMode.title, showChevron: false)
+                    }
+                    .listRowBackground(rowBg)
+
+                    HStack(spacing: 12) {
+                        safariIcon("network.badge.shield.half.filled", Color(hex: "F97316"))
+                        Toggle(L10n.t("Блокировка WebRTC", "Block WebRTC"), isOn: $settings.blockWebRTC)
+                            .font(ThemePalette.uiFont(15.5))
+                    }
+                    .listRowBackground(rowBg)
+
+                    HStack(spacing: 12) {
+                        safariIcon("lock.fill", Color(hex: "30B866"))
+                        Toggle(L10n.t("HTTPS-Only (кроме .onion)", "HTTPS-Only (except .onion)"), isOn: $settings.httpsOnlyClearnet)
+                            .font(ThemePalette.uiFont(15.5))
+                    }
+                    .listRowBackground(rowBg)
+
+                    HStack(spacing: 12) {
+                        safariIcon("trash.fill", Color(hex: "EF4444"))
+                        Toggle(L10n.t("Очищать данные при выходе", "Clear data on exit"), isOn: $settings.clearDataOnExit)
+                            .font(ThemePalette.uiFont(15.5))
                     }
                     .listRowBackground(rowBg)
 
@@ -101,16 +237,8 @@ struct SettingsView: View {
                         dismiss()
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { browser.showPasswordManager = true }
                     } label: {
-                        compactRow("key.fill", Color(hex: "0A84FF"),
-                                   L10n.t("Пароли", "Passwords"),
-                                   "Face ID")
-                    }
-                    .listRowBackground(rowBg)
-
-                    NavigationLink { privacySettingsSubmenu } label: {
-                        compactRow("hand.raised.fill", Color(hex: "E5484D"),
-                                   L10n.t("Приватность и AdBlock", "Privacy & AdBlock"),
-                                   settings.adBlockMode.title, showChevron: false)
+                        safariNavRow("key.fill", Color(hex: "636366"),
+                                     L10n.t("Пароли", "Passwords"), "Face ID")
                     }
                     .listRowBackground(rowBg)
 
@@ -120,50 +248,26 @@ struct SettingsView: View {
                                    settings.vaultFaceIDEnabled ? "Face ID" : L10n.t("Открыто", "Open"), showChevron: false)
                     }
                     .listRowBackground(rowBg)
+                } header: {
+                    Text(L10n.t("КОНФИДЕНЦИАЛЬНОСТЬ И БЕЗОПАСНОСТЬ", "PRIVACY & SECURITY"))
+                } footer: {
+                    Text(L10n.t("Блокировка WebRTC предотвращает утечку реального IP. Заблокировано трекеров: \(settings.totalBlockedTrackers + settings.totalBlockedRedirects).", "WebRTC blocking prevents real IP leaks. Total blocked: \(settings.totalBlockedTrackers + settings.totalBlockedRedirects)."))
                 }
 
-                // Group 3: Personalization (Theme + Accent + Font + App Icon + Wallpapers)
+                // 5. APPEARANCE
                 Section {
                     NavigationLink { personalizationSubmenu } label: {
                         compactRow("paintpalette.fill", settings.accentPalette.color,
-                                   L10n.t("Персонализация", "Personalization"),
-                                   "\(settings.themeMode.title) • \(settings.accentPalette.title)", showChevron: false)
+                                   L10n.t("Оформление и обои", "Appearance & Wallpapers"),
+                                   settings.themeMode.title, showChevron: false)
                     }
                     .listRowBackground(rowBg)
+                } header: {
+                    Text(L10n.t("ВНЕШНИЙ ВИД", "APPEARANCE"))
                 }
 
-                // Group 4: Storage, History & Updates
+                // 6. UPDATES & ABOUT
                 Section {
-                    Button {
-                        dismiss()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { browser.showDownloadsSheet = true }
-                    } label: {
-                        compactRow("arrow.down.circle.fill", Color(hex: "0A84FF"),
-                                   L10n.t("Загрузки", "Downloads"),
-                                   nil)
-                    }
-                    .listRowBackground(rowBg)
-
-                    Button {
-                        dismiss()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { browser.showHistorySheet = true }
-                    } label: {
-                        compactRow("clock.arrow.circlepath", Color(hex: "636366"),
-                                   L10n.t("История", "History"),
-                                   nil)
-                    }
-                    .listRowBackground(rowBg)
-
-                    Button {
-                        dismiss()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { browser.showOfflineArchive = true }
-                    } label: {
-                        compactRow("tray.full.fill", Color(hex: "0EA5A4"),
-                                   L10n.t("Оффлайн-архив", "Offline Archive"),
-                                   "\(archive.items.count)")
-                    }
-                    .listRowBackground(rowBg)
-
                     Button { showUpdatesSheet = true } label: {
                         compactRow("arrow.down.app.fill", Color(hex: "30B866"),
                                    L10n.t("Обновления GitHub", "GitHub Updates"),
@@ -178,34 +282,26 @@ struct SettingsView: View {
                                    "V 1.0", showChevron: false)
                     }
                     .listRowBackground(rowBg)
-                }
 
-                Section {
-                    Button {
-                        showDiagnosticsSheet = true
-                    } label: {
-                        HStack {
-                            Spacer()
-                            Text("DarkOnion V 1.0 • \(L10n.t("Диагностика", "Diagnostics"))")
-                                .font(ThemePalette.uiFont(12))
-                                .foregroundStyle(textSecondary)
-                            Spacer()
-                        }
+                    Button { showDiagnosticsSheet = true } label: {
+                        safariNavRow("stethoscope", Color(hex: "636366"),
+                                     L10n.t("Диагностика", "Diagnostics"), nil)
                     }
-                    .listRowBackground(Color.clear)
+                    .listRowBackground(rowBg)
+                } header: {
+                    Text(L10n.t("О БРАУЗЕРЕ", "ABOUT"))
                 }
             }
             .listStyle(.insetGrouped)
-            .listSectionSpacing(.compact)
             .scrollContentBackground(.hidden)
             .background(bg.ignoresSafeArea())
             .navigationTitle(L10n.t("Настройки", "Settings"))
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(L10n.t("Готово", "Done")) { dismiss() }
                         .fontWeight(.semibold)
-                        .foregroundStyle(textPrimary)
+                        .foregroundStyle(settings.accentPalette.color)
                 }
             }
             .sheet(isPresented: $showTorModal) { TorControlSheet(tor: tor, bridgeStore: bridgeStore, settings: settings, browser: browser) }
@@ -226,9 +322,17 @@ struct SettingsView: View {
         .preferredColorScheme(ThemePalette.colorScheme)
     }
 
+    private func safariIcon(_ symbol: String, _ color: Color) -> some View {
+        TelegramSquircleIcon(symbol: symbol, colors: [color], size: 29)
+    }
+
+    private func safariNavRow(_ symbol: String, _ color: Color, _ title: String, _ value: String?) -> some View {
+        compactRow(symbol, color, title, value, showChevron: true)
+    }
+
     private func compactRow(_ symbol: String, _ color: Color, _ title: String, _ value: String?, showChevron: Bool = true, valueAccent: Bool = false) -> some View {
         HStack(spacing: 12) {
-            TelegramSquircleIcon(symbol: symbol, colors: [color], size: 31)
+            TelegramSquircleIcon(symbol: symbol, colors: [color], size: 29)
             Text(title)
                 .font(ThemePalette.uiFont(15.5, weight: .regular))
                 .foregroundStyle(textPrimary)
@@ -244,18 +348,19 @@ struct SettingsView: View {
                         .background(Capsule().fill(Color(hex: "30B866")))
                 } else {
                     Text(value)
-                        .font(ThemePalette.uiFont(14))
+                        .font(ThemePalette.uiFont(14.5))
                         .foregroundStyle(textSecondary)
                         .lineLimit(1)
                 }
             }
             if showChevron {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.secondary.opacity(0.5))
             }
         }
         .padding(.vertical, 1)
+        .contentShape(Rectangle())
     }
 
     // MARK: - Submenus
