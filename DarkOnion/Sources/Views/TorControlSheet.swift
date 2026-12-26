@@ -203,10 +203,19 @@ struct TorControlSheet: View {
                                     .font(.system(size: 11.5, design: .monospaced))
                                     .foregroundStyle(textSecondary)
                             } else {
-                                ForEach(Array(tor.logs.suffix(20).enumerated()), id: \.offset) { _, line in
+                                Button {
+                                    UIPasteboard.general.string = tor.logs.joined(separator: "\n")
+                                    browser.showToast(L10n.t("Лог скопирован", "Log copied"), symbol: "doc.on.doc", style: .success)
+                                } label: {
+                                    Label(L10n.t("Скопировать лог", "Copy Log"), systemImage: "doc.on.doc")
+                                        .font(ThemePalette.uiFont(12, weight: .semibold))
+                                        .foregroundStyle(Color(hex: "0A84FF"))
+                                }
+                                .padding(.bottom, 4)
+                                ForEach(Array(tor.logs.suffix(24).enumerated()), id: \.offset) { _, line in
                                     Text(line)
                                         .font(.system(size: 10.5, design: .monospaced))
-                                        .foregroundStyle(textPrimary.opacity(0.82))
+                                        .foregroundStyle(textPrimary.opacity(0.84))
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                 }
                             }
@@ -237,6 +246,7 @@ struct TorControlSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
+                        tor.syncTorLogFile()
                         Task { await tor.measureLocalTorRTT() }
                         tor.refreshCircuits()
                         Haptics.light()
@@ -249,6 +259,16 @@ struct TorControlSheet: View {
                     Button(L10n.t("Готово", "Done")) { dismiss() }
                         .fontWeight(.semibold)
                         .foregroundStyle(textPrimary)
+                }
+            }
+            .onAppear {
+                tor.syncTorLogFile()
+                if case .error = tor.phase { showLogs = true }
+            }
+            .onChange(of: tor.phase) { _, newPhase in
+                if case .error = newPhase {
+                    tor.syncTorLogFile()
+                    showLogs = true
                 }
             }
         }
@@ -270,9 +290,9 @@ struct TorControlSheet: View {
                     Text(tor.phase.isConnected
                          ? "\(settings.torMode.shortLabel) • \(tor.currentLatencyMs > 0 ? "\(tor.currentLatencyMs) мс" : tor.activeTransportLabel) • \(tor.currentNetworkKind.title)"
                          : tor.summaryLine)
-                        .font(ThemePalette.uiFont(13))
+                        .font(ThemePalette.uiFont(12.5))
                         .foregroundStyle(textSecondary)
-                        .lineLimit(1)
+                        .lineLimit(3)
                 }
                 Spacer(minLength: 8)
 

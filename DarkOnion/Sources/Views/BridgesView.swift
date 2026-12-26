@@ -114,7 +114,7 @@ struct BridgesView: View {
                         .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
                     }
 
-                    Section("\(filteredBridges.count) мостов • \(bridgeStore.lastSourceName)") {
+                    Section {
                         ForEach(filteredBridges) { bridge in
                             bridgeRow(bridge)
                                 .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
@@ -135,6 +135,23 @@ struct BridgesView: View {
                                     .tint(ThemePalette.online)
                                 }
                         }
+                    } header: {
+                        let allSelected = !filteredBridges.isEmpty && filteredBridges.allSatisfy(\.isSelected)
+                        let selectedCount = filteredBridges.filter(\.isSelected).count
+                        HStack {
+                            Text("\(filteredBridges.count) мостов • Выбр.: \(selectedCount)")
+                            Spacer()
+                            if !filteredBridges.isEmpty {
+                                Button {
+                                    bridgeStore.setSelectionForAll(matching: selectedFilter, selected: !allSelected)
+                                } label: {
+                                    Text(allSelected ? "Снять все" : "Выбрать все")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(allSelected ? ThemePalette.secondaryText(highContrast: true) : Color(hex: "0A84FF"))
+                                        .textCase(nil)
+                                }
+                            }
+                        }
                     }
                 }
                 .listStyle(.insetGrouped)
@@ -146,6 +163,13 @@ struct BridgesView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {
+                        Button("Выбрать все мосты", systemImage: "checkmark.circle.fill") {
+                            bridgeStore.setSelectionForAll(matching: selectedFilter, selected: true)
+                        }
+                        Button("Снять выбор со всех", systemImage: "circle") {
+                            bridgeStore.setSelectionForAll(matching: selectedFilter, selected: false)
+                        }
+                        Divider()
                         Button("Добавить свои мосты", systemImage: "plus.circle") {
                             pasteInput = ""
                             showAddSheet = true

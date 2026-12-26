@@ -360,12 +360,14 @@ struct WebViewContainer: UIViewRepresentable {
             let js = "window.__darkOnionImageAt ? window.__darkOnionImageAt(\(Int(pt.x)), \(Int(pt.y))) : null;"
             webView.evaluateJavaScript(js) { [weak self, weak webView] raw, _ in
                 guard let self, let webView else { return }
-                let resolvedStr = (raw as? String) ?? self.lastTouchedImageURL?.absoluteString
-                guard let str = resolvedStr, let imgURL = URL(string: str),
-                      ["http", "https"].contains(imgURL.scheme?.lowercased() ?? "") else { return }
-                // Avoid duplicate sheet if WKWebView native link context menu just appeared
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
-                    guard Date().timeIntervalSince(self.lastContextMenuAt) > 1.0 else { return }
+                guard let str = raw as? String, !str.isEmpty, let imgURL = URL(string: str),
+                      ["http", "https"].contains(imgURL.scheme?.lowercased() ?? "") else {
+                    self.lastTouchedImageURL = nil
+                    return
+                }
+                // Short dedupe window so native link context menu still takes priority without sluggish delay
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
+                    guard Date().timeIntervalSince(self.lastContextMenuAt) > 0.6 else { return }
                     self.presentImageActionSheet(for: imgURL, in: webView, at: pt)
                 }
             }
@@ -519,17 +521,19 @@ struct WebViewContainer: UIViewRepresentable {
             Task { @MainActor in
                 if let b = dict["blocked"] as? Int { self.parent.settings.totalBlockedTrackers += b }
                 if let r = dict["redirect"] as? Int { self.parent.settings.totalBlockedRedirects += r }
-                if (dict["videoPlay"] as? Bool) == true || (dict["videoTouch"] as? Bool) == true {
-                    self.parent.store.revealVideoHUD(autoHide: true)
-                }
                 if (dict["openVideoDownloader"] as? Bool) == true {
                     self.parent.store.cancelVideoHUDAutoHide()
                     self.parent.store.applySelectedVideo(dict: dict["selectedVideo"] as? [String: Any])
                     self.parent.store.showVideoDownloader = true
                 }
-                if let imgStr = dict["touchedImage"] as? String, let imgURL = URL(string: imgStr) {
-                    self.lastTouchedImageURL = imgURL
-                    self.lastTouchedImageAt = Date()
+                if let imgStr = dict["touchedImage"] as? String {
+                    if imgStr.isEmpty {
+                        self.lastTouchedImageURL = nil
+                        self.lastTouchedImageAt = .distantPast
+                    } else if let imgURL = URL(string: imgStr) {
+                        self.lastTouchedImageURL = imgURL
+                        self.lastTouchedImageAt = Date()
+                    }
                 }
                 if let v = dict["detectedVideo"] as? [String: Any], let vURL = v["url"] as? String {
                     self.parent.store.registerDetectedVideo(

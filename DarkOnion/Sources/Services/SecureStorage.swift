@@ -122,14 +122,14 @@ enum SecureCryptoBox {
 // MARK: - Directory Encryption & iCloud Backup Exclusion
 
 enum FileProtectionHelper {
-    static func hardenDirectory(_ url: URL, excludeFromBackup: Bool = true) {
+    static func hardenDirectory(_ url: URL, excludeFromBackup: Bool = true, protection: FileProtectionType = .complete) {
         let fm = FileManager.default
         if !fm.fileExists(atPath: url.path) {
             try? fm.createDirectory(at: url, withIntermediateDirectories: true, attributes: [
-                .protectionKey: FileProtectionType.complete
+                .protectionKey: protection
             ])
         } else {
-            try? fm.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
+            try? fm.setAttributes([.protectionKey: protection], ofItemAtPath: url.path)
         }
         if excludeFromBackup {
             var mutable = url

@@ -153,7 +153,7 @@ final class ContentBlockerService {
         """
     }
 
-    // Advanced Video HUD Script (auto-open on play, double-tap ±10s, playback speed, PiP)
+    // In-Player Video Download Button & Exact Stream Binder (always on, no floating HUD capsule)
     static let videoEnhancerScriptSource: String = #"""
     (function() {
       if (window.__darkOnionVideoHUD) return;
@@ -161,64 +161,57 @@ final class ContentBlockerService {
       function notifyVideo(kind) {
         try { window.webkit.messageHandlers.darkOnionStats.postMessage(kind); } catch(e) {}
       }
-      document.addEventListener('play', function(e) {
-        if (e.target && e.target.tagName === 'VIDEO') notifyVideo({ videoPlay: true });
-      }, true);
-      document.addEventListener('playing', function(e) {
-        if (e.target && e.target.tagName === 'VIDEO') notifyVideo({ videoPlay: true });
-      }, true);
-      document.addEventListener('click', function(e) {
-        if (e.target && (e.target.tagName === 'VIDEO' || (e.target.closest && e.target.closest('video')))) {
-          notifyVideo({ videoTouch: true });
-        }
-      }, true);
-      document.addEventListener('dblclick', function(e) {
-        var v = document.querySelector('video');
-        if (!v) return;
-        var mid = window.innerWidth / 2;
-        if (e.clientX < mid * 0.85) { v.currentTime = Math.max(0, v.currentTime - 10); notifyVideo({ videoTouch: true }); }
-        else if (e.clientX > mid * 1.15) { v.currentTime = Math.min(v.duration || 99999, v.currentTime + 10); notifyVideo({ videoTouch: true }); }
-      });
-      window.__darkOnionSetSpeed = function(rate) {
-        var vs = document.querySelectorAll('video');
-        for (var i = 0; i < vs.length; i++) vs[i].playbackRate = rate;
-        return vs.length;
-      };
-      window.__darkOnionSeek = function(delta) {
-        var v = document.querySelector('video');
-        if (v) v.currentTime = Math.max(0, Math.min(v.duration || 99999, v.currentTime + delta));
-      };
-      window.__darkOnionTogglePiP = function() {
-        var v = document.querySelector('video');
-        if (!v) return false;
-        if (v.webkitSetPresentationMode) {
-          v.webkitSetPresentationMode(v.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture');
-          return true;
-        }
-        return false;
-      };
       // Per-video exact binding (never mix sibling/recommended videos from the page!)
       var lastActiveVideo = null;
       var lastStreamByHint = [];
+      var mediaExtRe = /\.(mp4|m3u8|webm|mov|m4v)(\?|$|#)/i;
+      var streamHintRe = /(\.mp4|\.m3u8|\.webm|\.mov|\.m4v|\/videoplayback|\/hls\/|\/manifest\.m3u8|\/master\.m3u8|\/get_file\/)/i;
+      var nonMediaRe = /\.(jpe?g|png|gif|webp|avif|svg|ico|css|js|mjs|woff2?|ttf|json|vtt|srt)(\?|$|#)/i;
       function isDirectMediaUrl(u) {
-        return /\.(mp4|m3u8|webm|mov|m4v)(\?|$|#)/i.test(u || '');
+        return mediaExtRe.test(u || '');
       }
-      function normalizeMediaUrl(rawUrl) {
+      function toHttpUrl(rawUrl) {
         try {
           if (!rawUrl || typeof rawUrl !== 'string') return null;
-          if (rawUrl.indexOf('blob:') === 0 || rawUrl.indexOf('data:') === 0) return null;
-          var abs = new URL(rawUrl, location.href).href;
-          return isDirectMediaUrl(abs) ? abs : null;
+          var trimmed = rawUrl.trim();
+          if (!trimmed || trimmed.indexOf('blob:') === 0 || trimmed.indexOf('data:') === 0 || trimmed.indexOf('javascript:') === 0) return null;
+          var abs = new URL(trimmed, location.href).href;
+          return /^https?:\/\//i.test(abs) ? abs : null;
         } catch(e) { return null; }
       }
+      function normalizeMediaUrl(rawUrl, allowExtensionless) {
+        var abs = toHttpUrl(rawUrl);
+        if (!abs) return null;
+        if (isDirectMediaUrl(abs)) return abs;
+        if (allowExtensionless && !nonMediaRe.test(abs)) return abs;
+        return null;
+      }
       function rememberStreamUrl(rawUrl) {
-        var abs = normalizeMediaUrl(rawUrl);
-        if (!abs) return;
+        var abs = toHttpUrl(rawUrl);
+        if (!abs || nonMediaRe.test(abs)) return;
+        if (!streamHintRe.test(abs)) return;
         for (var i = lastStreamByHint.length - 1; i >= 0; i--) {
           if (lastStreamByHint[i] === abs) { lastStreamByHint.splice(i, 1); }
         }
         lastStreamByHint.push(abs);
-        if (lastStreamByHint.length > 8) lastStreamByHint.shift();
+        if (lastStreamByHint.length > 12) lastStreamByHint.shift();
+      }
+      function scanPerformanceResources() {
+        var found = [];
+        try {
+          if (window.performance && performance.getEntriesByType) {
+            var entries = performance.getEntriesByType('resource') || [];
+            for (var i = entries.length - 1; i >= 0 && found.length < 10; i--) {
+              var e = entries[i];
+              var name = e && e.name ? e.name : '';
+              if (!name || nonMediaRe.test(name)) continue;
+              if (streamHintRe.test(name) || e.initiatorType === 'video' || e.initiatorType === 'media') {
+                found.push(name);
+              }
+            }
+          }
+        } catch(e) {}
+        return found;
       }
       function fileBaseTitle(urlStr) {
         try {
@@ -261,31 +254,43 @@ final class ContentBlockerService {
         if (!video) return null;
         var seen = {};
         var variants = [];
-        function pushVar(rawUrl, hint) {
-          var abs = normalizeMediaUrl(rawUrl);
+        function pushVar(rawUrl, hint, allowExtensionless) {
+          var abs = normalizeMediaUrl(rawUrl, !!allowExtensionless);
           if (!abs || seen[abs]) return;
           seen[abs] = true;
           variants.push({ url: abs, hint: hint || '' });
         }
-        // Only inspect THIS <video> element and its OWN child <source> tags
+        // 1) Inspect THIS <video> element (direct src + common data-* attributes, allowing extensionless CDN URLs)
         var direct = video.currentSrc || video.src || video.getAttribute('src') || '';
         var ownHint = video.videoHeight ? (video.videoHeight + 'p') : qualityHintFromEl(video, video);
-        pushVar(direct, ownHint);
+        pushVar(direct, ownHint, true);
+        var dataAttrs = ['data-src', 'data-video-src', 'data-mp4', 'data-hls', 'data-file', 'data-url', 'data-hd-src', 'data-sd-src'];
+        for (var d = 0; d < dataAttrs.length; d++) {
+          var dv = video.getAttribute ? video.getAttribute(dataAttrs[d]) : null;
+          if (dv) pushVar(dv, ownHint, true);
+        }
+        // 2) Inspect THIS <video>'s OWN child <source> tags
         if (video.querySelectorAll) {
           var srcs = video.querySelectorAll('source');
           for (var i = 0; i < srcs.length; i++) {
             var s = srcs[i];
-            pushVar(s.src || s.getAttribute('src'), qualityHintFromEl(s, video));
+            var rawS = s.src || s.getAttribute('src') || s.getAttribute('data-src') || '';
+            pushVar(rawS, qualityHintFromEl(s, video), true);
           }
         }
-        // Fallback ONLY for MSE/blob players that have zero direct/source URLs
-        if (variants.length === 0 && direct.indexOf('blob:') === 0 && lastStreamByHint.length > 0) {
-          var bestStream = lastStreamByHint[lastStreamByHint.length - 1];
-          // Prefer HLS .m3u8 if present in recent stream list
-          for (var k = lastStreamByHint.length - 1; k >= 0; k--) {
-            if (/\.m3u8(\?|$|#)/i.test(lastStreamByHint[k])) { bestStream = lastStreamByHint[k]; break; }
+        // 3) Fallback for MSE/blob players or JS-loaded players without DOM src
+        if (variants.length === 0) {
+          var candidates = [];
+          for (var k = lastStreamByHint.length - 1; k >= 0; k--) candidates.push(lastStreamByHint[k]);
+          var perfHits = scanPerformanceResources();
+          for (var p = 0; p < perfHits.length; p++) candidates.push(perfHits[p]);
+          if (candidates.length > 0) {
+            var best = candidates[0];
+            for (var m = 0; m < candidates.length; m++) {
+              if (/\.m3u8(\?|$|#)/i.test(candidates[m])) { best = candidates[m]; break; }
+            }
+            pushVar(best, ownHint, true);
           }
-          pushVar(bestStream, ownHint);
         }
         if (variants.length === 0) return null;
         var primary = variants[0];
@@ -327,17 +332,22 @@ final class ContentBlockerService {
         return !!payload;
       };
       function scanVideos() {
+        if (!document.querySelectorAll) return;
         var videos = document.querySelectorAll('video');
         for (var i = 0; i < videos.length; i++) {
           attachPlayerButton(videos[i]);
         }
       }
       window.__darkOnionScanVideos = scanVideos;
-      setTimeout(scanVideos, 900);
-      setTimeout(scanVideos, 2800);
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', scanVideos, { once: true });
+      }
+      setTimeout(scanVideos, 800);
+      setTimeout(scanVideos, 2400);
       // Lightweight throttled observer for SPA video players
       var pendingScan = null;
-      if (window.MutationObserver && document.documentElement) {
+      function attachObserver() {
+        if (!window.MutationObserver || !document.documentElement) return;
         var mo = new MutationObserver(function(muts) {
           for (var i = 0; i < muts.length; i++) {
             var added = muts[i].addedNodes;
@@ -346,7 +356,7 @@ final class ContentBlockerService {
               var n = added[j];
               if (n.nodeType === 1 && (n.tagName === 'VIDEO' || (n.querySelector && n.querySelector('video')))) {
                 if (!pendingScan) {
-                  pendingScan = setTimeout(function() { pendingScan = null; scanVideos(); }, 900);
+                  pendingScan = setTimeout(function() { pendingScan = null; scanVideos(); }, 700);
                 }
                 return;
               }
@@ -355,6 +365,9 @@ final class ContentBlockerService {
         });
         mo.observe(document.documentElement, { childList: true, subtree: true });
       }
+      if (document.documentElement) attachObserver();
+      else document.addEventListener('DOMContentLoaded', attachObserver, { once: true });
+
       var origFetch = window.fetch;
       if (origFetch) {
         window.fetch = function(input) {
@@ -371,7 +384,10 @@ final class ContentBlockerService {
         return origOpen.apply(this, arguments);
       };
       document.addEventListener('play', function(e) {
-        if (e.target && e.target.tagName === 'VIDEO') lastActiveVideo = e.target;
+        if (e.target && e.target.tagName === 'VIDEO') {
+          lastActiveVideo = e.target;
+          attachPlayerButton(e.target);
+        }
       }, true);
       document.addEventListener('loadedmetadata', function(e) {
         if (e.target && e.target.tagName === 'VIDEO') {
@@ -391,7 +407,7 @@ final class ContentBlockerService {
           btn.type = 'button';
           btn.className = '__do-dl-btn';
           btn.setAttribute('aria-label', 'Download video');
-          btn.style.cssText = 'position:absolute;top:10px;right:10px;z-index:2147483000;width:34px;height:34px;border-radius:17px;border:0.75px solid rgba(255,255,255,0.24);background:rgba(16,16,20,0.68);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);display:flex;align-items:center;justify-content:center;padding:0;cursor:pointer;opacity:0.88;';
+          btn.style.cssText = 'position:absolute;top:10px;right:10px;z-index:2147483000;width:34px;height:34px;border-radius:17px;border:0.75px solid rgba(255,255,255,0.24);background:rgba(16,16,20,0.68);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);display:flex;align-items:center;justify-content:center;padding:0;cursor:pointer;opacity:0.90;';
           btn.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none"><path d="M12 4.5v10.5M7.8 11.2l4.2 4.2 4.2-4.2M5.5 19.2h13" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
           btn.addEventListener('click', function(ev) {
             ev.preventDefault();
@@ -437,8 +453,25 @@ final class ContentBlockerService {
       function isImgHref(u) {
         return /\.(jpe?g|png|webp|gif|avif|heic|bmp|tiff?)(\?|$|#)/i.test(u || '');
       }
+      function isVideoOrControl(el, x, y) {
+        if (el) {
+          if (el.tagName === 'VIDEO') return true;
+          if (el.closest && (el.closest('video') || el.closest('.__do-dl-btn'))) return true;
+        }
+        if (typeof x === 'number' && typeof y === 'number' && document.querySelectorAll) {
+          var vs = document.querySelectorAll('video');
+          for (var i = 0; i < vs.length; i++) {
+            var r = vs[i].getBoundingClientRect();
+            if (r.width >= 60 && r.height >= 40 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+              return true;
+            }
+          }
+        }
+        return false;
+      }
       function resolveBestImage(el, includeComputedBg) {
         if (!el) return null;
+        if (isVideoOrControl(el, null, null)) return null;
         var img = (el.tagName === 'IMG') ? el : (el.closest ? el.closest('img') : null);
         if (!img && el.querySelector && includeComputedBg) img = el.querySelector('img');
         if (img) {
@@ -483,12 +516,19 @@ final class ContentBlockerService {
       }
       window.__darkOnionImageAt = function(x, y) {
         var el = document.elementFromPoint(x, y);
+        if (isVideoOrControl(el, x, y)) return null;
         var res = resolveBestImage(el, true);
         return res ? res.url : null;
       };
       // Zero getComputedStyle on touchstart to prevent layout thrashing during scrolling!
       function track(e) {
         var t = e.target;
+        var touch = (e.touches && e.touches[0]) ? e.touches[0] : null;
+        if (isVideoOrControl(t, touch ? touch.clientX : e.clientX, touch ? touch.clientY : e.clientY)) {
+          window.__darkOnionLastTouchedImage = null;
+          try { window.webkit.messageHandlers.darkOnionStats.postMessage({ touchedImage: '' }); } catch(err) {}
+          return;
+        }
         var res = resolveBestImage(t, e.type === 'contextmenu');
         window.__darkOnionLastTouchedImage = res ? res.url : null;
         if (res && res.url) {

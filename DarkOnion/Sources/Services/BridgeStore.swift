@@ -196,6 +196,27 @@ final class BridgeStore: ObservableObject {
         save(); Haptics.success()
     }
 
+    func setSelectionForAll(matching filter: BridgeTransport, selected: Bool) {
+        var changed = false
+        for idx in bridges.indices {
+            let b = bridges[idx]
+            let matches: Bool
+            switch filter {
+            case .all: matches = true
+            case .custom: matches = b.isCustom
+            default: matches = (b.transport == filter)
+            }
+            if matches && bridges[idx].isSelected != selected {
+                bridges[idx].isSelected = selected
+                changed = true
+            }
+        }
+        if changed {
+            save()
+            Haptics.selection()
+        }
+    }
+
     func delete(bridge: TorBridge) {
         bridges.removeAll { $0.id == bridge.id }
         save()

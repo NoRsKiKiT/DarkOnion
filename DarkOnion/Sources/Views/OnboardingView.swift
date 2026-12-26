@@ -39,13 +39,22 @@ struct OnboardingView: View {
             .padding(.horizontal, 22)
             .padding(.top, 12)
 
-            // Step Content
-            TabView(selection: $step) {
-                stepWelcome.tag(0)
-                stepAppearance.tag(1)
-                stepSetup.tag(2)
+            // Step Content (no UIPageViewController so vertical ScrollView always scrolls cleanly)
+            Group {
+                switch step {
+                case 0:
+                    stepWelcome
+                        .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .move(edge: .leading).combined(with: .opacity)))
+                case 1:
+                    stepAppearance
+                        .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .move(edge: .leading).combined(with: .opacity)))
+                default:
+                    stepSetup
+                        .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .move(edge: .leading).combined(with: .opacity)))
+                }
             }
-            .tabViewStyle(.page(indexDisplayMode: .never))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
             .animation(.spring(response: 0.36, dampingFraction: 0.86), value: step)
             .animation(.easeInOut(duration: 0.36), value: settings.language)
 
@@ -95,7 +104,7 @@ struct OnboardingView: View {
     // MARK: - Step 1: Welcome & Language
 
     private var stepWelcome: some View {
-        ScrollView(showsIndicators: false) {
+        ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 20) {
                 Spacer(minLength: 10)
 
@@ -183,6 +192,7 @@ struct OnboardingView: View {
             }
             .padding(.horizontal, 20)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - Step 2: Theme, Wallpapers, Font Weight & UI Scale (Live Preview!)

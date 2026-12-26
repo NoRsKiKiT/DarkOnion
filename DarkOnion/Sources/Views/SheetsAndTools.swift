@@ -10,14 +10,6 @@ struct AddressEditorOverlay: View {
     let onVoiceTap: () -> Void
     @FocusState private var fieldFocused: Bool
 
-    private var clipboardURLHint: String? {
-        guard let str = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !str.isEmpty,
-              str.count < 260,
-              str.contains(".") || str.lowercased().hasPrefix("http") else { return nil }
-        return str
-    }
-
     private var matchedHistory: [HistoryEntry] {
         let q = store.addressInput.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return Array(store.history.prefix(4)) }
@@ -110,31 +102,6 @@ struct AddressEditorOverlay: View {
                             .buttonStyle(LiquidPressStyle())
                         }
                     }
-                }
-
-                // Paste & Go suggestion
-                if let clip = clipboardURLHint {
-                    Button {
-                        store.openInput(clip)
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "doc.on.clipboard.fill")
-                                .foregroundStyle(ThemePalette.online)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text("Перейти к скопированному")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                Text(clip)
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(ThemePalette.secondaryText(highContrast: true))
-                                    .lineLimit(1)
-                            }
-                            Spacer()
-                        }
-                        .padding(12)
-                        .background(RoundedRectangle(cornerRadius: 14).fill(ThemePalette.surface(pureOLED: settings.pureOLEDBlack)))
-                    }
-                    .buttonStyle(.plain)
                 }
 
                 // Matched history suggestions

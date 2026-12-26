@@ -57,17 +57,6 @@ struct RootBrowserView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
-                // Floating Advanced Video HUD (auto-opens on play, auto-hides after 4s)
-                if store.showVideoHUD && store.activeTab?.url != nil {
-                    VStack {
-                        Spacer()
-                        VideoHUDOverlay(store: store, settings: settings)
-                            .padding(.bottom, metrics.bottomBarCapsuleHeight + 22)
-                    }
-                    .transition(.scale(scale: 0.92).combined(with: .opacity))
-                    .zIndex(18)
-                }
-
                 // Floating Three-Piece Liquid Glass Bottom Bar
                 VStack {
                     Spacer()
@@ -86,16 +75,14 @@ struct RootBrowserView: View {
                             .padding(.bottom, 10)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
-                    if !store.videoLocked {
-                        BottomLiquidBar(
-                            metrics: metrics,
-                            store: store,
-                            tor: tor,
-                            settings: settings,
-                            onVoiceTap: { startVoiceInput() },
-                            onOpenTorSheet: { store.showTorSheet = true }
-                        )
-                    }
+                    BottomLiquidBar(
+                        metrics: metrics,
+                        store: store,
+                        tor: tor,
+                        settings: settings,
+                        onVoiceTap: { startVoiceInput() },
+                        onOpenTorSheet: { store.showTorSheet = true }
+                    )
                 }
 
                 if store.isEditingAddress {

@@ -199,8 +199,8 @@ final class TorManager: ObservableObject {
         let supportDir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         let torDir = activeTorDir ?? supportDir.appendingPathComponent("DarkOnionTor", isDirectory: true)
         let ptDir = supportDir.appendingPathComponent("DarkOnionPT", isDirectory: true)
-        FileProtectionHelper.hardenDirectory(torDir)
-        FileProtectionHelper.hardenDirectory(ptDir)
+        FileProtectionHelper.hardenDirectory(torDir, protection: .completeUntilFirstUserAuthentication)
+        FileProtectionHelper.hardenDirectory(ptDir, protection: .completeUntilFirstUserAuthentication)
         activeTorDir = torDir
 
         // Tor.framework enforces a single TORThread per process via NSAssert(_thread == nil).
@@ -210,11 +210,13 @@ final class TorManager: ObservableObject {
             return
         }
 
-        // Clean stale controlport / cookie files from prior app launches before first boot
+        // Clean stale controlport / cookie / log files from prior app launches before first boot
         let controlPortURL = torDir.appendingPathComponent("controlport")
         let cookieURL = torDir.appendingPathComponent("control_auth_cookie")
+        let logFileURL = torDir.appendingPathComponent("tor.log")
         try? fm.removeItem(at: controlPortURL)
         try? fm.removeItem(at: cookieURL)
+        try? fm.removeItem(at: logFileURL)
 
         let config = TorConfiguration()
         config.ignoreMissingTorrc = true
@@ -223,18 +225,16 @@ final class TorManager: ObservableObject {
         config.cookieAuthentication = true
         config.autoControlPort = true
         config.dataDirectory = torDir
+        config.logfile = logFileURL
         config.geoipFile = Bundle.main.url(forResource: "geoip", withExtension: nil)
         config.geoip6File = Bundle.main.url(forResource: "geoip6", withExtension: nil)
 
         let options = config.options ?? NSMutableDictionary()
         options.setObject("auto", forKey: "SocksPort" as NSString)
         options.setObject("0", forKey: "DNSPort" as NSString)
-        options.setObject("1", forKey: "HardwareAccel" as NSString)
         options.setObject("1", forKey: "UseEntryGuards" as NSString)
-        options.setObject("14", forKey: "CircuitBuildTimeout" as NSString)
-        options.setObject("1", forKey: "LearnCircuitBuildTimeout" as NSString)
         options.setObject("3", forKey: "NumEntryGuards" as NSString)
-        options.setObject("auto", forKey: "ConnectionPadding" as NSString)
+        options.setObject("60", forKey: "CircuitBuildTimeout" as NSString)
 
         let exitCC = settings.exitCountryCode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if exitCC.count == 2 {
@@ -270,7 +270,7 @@ final class TorManager: ObservableObject {
         activeTransportLabel = transportPlan.label
         phase = .connecting(progress: 12, summary: "Запуск ядра Tor…")
         syncLiveActivity()
-        appendLog("Запуск Tor (\(transportPlan.label))")
+        appendLog("Запуск Tor (\(transportPlan.label), мостов: \(transportPlan.bridgeLines.count))")
 
         let thread = TorThread(configuration: config)
         torThread = thread
@@ -281,10 +281,12 @@ final class TorManager: ObservableObject {
         guard let targetControlFile = activeControlPortFile else {
             phase = .error("Tor не создал путь control-порта"); syncLiveActivity(); Haptics.error(); return
         }
-        guard let readyCookie = await waitForControlFiles(controlPortFile: targetControlFile, cookieURL: cookieURL, attemptID: attemptID, timeoutSeconds: 14.0) else {
+        guard let readyCookie = await waitForControlFiles(controlPortFile: targetControlFile, cookieURL: cookieURL, attemptID: attemptID, timeoutSeconds: 25.0) else {
             guard connectAttemptID == attemptID, !Task.isCancelled else { return }
-            phase = .error("Tor не успел открыть control-порт")
-            appendLog("Таймаут ожидания controlport / cookie")
+            syncTorLogFile()
+            let detail = lastTorLogIssue() ?? "Tor не успел открыть control-порт"
+            phase = .error(detail)
+            appendLog("Таймаут controlport / cookie: \(detail)")
             syncLiveActivity(); Haptics.error(); return
         }
         activeCookie = readyCookie
@@ -305,12 +307,14 @@ final class TorManager: ObservableObject {
 
         var readyCookieCandidate: Data? = activeCookie.flatMap { $0.count >= 32 ? $0 : nil }
         if readyCookieCandidate == nil {
-            readyCookieCandidate = await waitForControlFiles(controlPortFile: controlFile, cookieURL: cookieURL, attemptID: attemptID, timeoutSeconds: 12.0)
+            readyCookieCandidate = await waitForControlFiles(controlPortFile: controlFile, cookieURL: cookieURL, attemptID: attemptID, timeoutSeconds: 15.0)
         }
         guard let readyCookie = readyCookieCandidate else {
             guard connectAttemptID == attemptID, !Task.isCancelled else { return }
-            phase = .error("Не найден control-порт Tor")
-            appendLog("Повторный запуск: controlport / cookie недоступны")
+            syncTorLogFile()
+            let detail = lastTorLogIssue() ?? "Не найден control-порт Tor"
+            phase = .error(detail)
+            appendLog("Повторный запуск: \(detail)")
             syncLiveActivity(); Haptics.error(); return
         }
         activeCookie = readyCookie
@@ -320,7 +324,7 @@ final class TorManager: ObservableObject {
         activeTransportLabel = transportPlan.label
         phase = .connecting(progress: 20, summary: "Переподключение Tor…")
         syncLiveActivity()
-        appendLog("Перенастройка Tor (\(transportPlan.label))")
+        appendLog("Перенастройка Tor (\(transportPlan.label), мостов: \(transportPlan.bridgeLines.count))")
 
         let exitCC = settings.exitCountryCode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let excluded = Self.formattedExcludedCountries(from: settings.excludeCountries)
@@ -373,19 +377,35 @@ final class TorManager: ObservableObject {
 
         if useBridges {
             let selected = BridgeStore.shared.selectedBridges(for: currentNetworkKind)
-            attemptedBridges = selected
-            if !selected.isEmpty {
+            // Prioritize online/fastest + custom + obfs4/webtunnel/snowflake, capped to keep SETCONF fast and safe
+            let prioritized = selected.sorted { a, b in
+                let rank: (TorBridge) -> Int = { x in
+                    if x.lastStatus == .online { return 0 }
+                    if x.isCustom { return 1 }
+                    switch x.transport {
+                    case .obfs4: return 2
+                    case .webtunnel: return 3
+                    case .snowflake: return 4
+                    default: return 5
+                    }
+                }
+                let ra = rank(a), rb = rank(b)
+                return ra != rb ? ra < rb : (a.latencyMs ?? 9999) < (b.latencyMs ?? 9999)
+            }
+            let capped = Array(prioritized.prefix(64))
+            attemptedBridges = capped
+            if !capped.isEmpty {
                 let pt = ensurePTController(stateDir: ptDir.path)
-                let needed = Set(selected.map(\.transport))
-                var startedAny = false
+                let needed = Set(capped.map(\.transport))
+                var startedTransports: Set<BridgeTransport> = []
                 if let pt {
                     if needed.contains(.obfs4), startPT(pt, method: IPtProxyObfs4) {
                         let p = pt.port(IPtProxyObfs4)
-                        if p > 0 { pluginLines.append("obfs4 socks5 127.0.0.1:\(p)"); startedAny = true }
+                        if p > 0 { pluginLines.append("obfs4 socks5 127.0.0.1:\(p)"); startedTransports.insert(.obfs4) }
                     }
                     if needed.contains(.webtunnel), startPT(pt, method: IPtProxyWebtunnel) {
                         let p = pt.port(IPtProxyWebtunnel)
-                        if p > 0 { pluginLines.append("webtunnel socks5 127.0.0.1:\(p)"); startedAny = true }
+                        if p > 0 { pluginLines.append("webtunnel socks5 127.0.0.1:\(p)"); startedTransports.insert(.webtunnel) }
                     }
                     if needed.contains(.snowflake) {
                         pt.snowflakeIceServers = "stun:stun.l.google.com:19302,stun:stun.antisip.com:3478"
@@ -394,11 +414,11 @@ final class TorManager: ObservableObject {
                         pt.snowflakeMaxPeers = 2
                         if startPT(pt, method: IPtProxySnowflake) {
                             let p = pt.port(IPtProxySnowflake)
-                            if p > 0 { pluginLines.append("snowflake socks5 127.0.0.1:\(p)"); startedAny = true }
+                            if p > 0 { pluginLines.append("snowflake socks5 127.0.0.1:\(p)"); startedTransports.insert(.snowflake) }
                         }
                     }
                 }
-                let usable = selected.filter { $0.transport == .vanilla || startedAny }
+                let usable = capped.filter { $0.transport == .vanilla || startedTransports.contains($0.transport) }
                 if !usable.isEmpty {
                     for b in usable {
                         let line = b.rawLine
@@ -407,7 +427,9 @@ final class TorManager: ObservableObject {
                         bridgeLines.append(line)
                     }
                     if let firstUsable = usable.first {
-                        chosenLabel = "Мост \(firstUsable.transport.title)"
+                        chosenLabel = usable.count > 1
+                            ? "Мосты (\(usable.count))"
+                            : "Мост \(firstUsable.transport.title)"
                         if let ping = firstUsable.latencyMs { recordLatency(ping) }
                     }
                 }
@@ -420,14 +442,16 @@ final class TorManager: ObservableObject {
         failoverWatchdog?.cancel()
         guard useBridges && settings.autoFailoverBridges && failoverAttempts < 3 else { return }
         failoverWatchdog = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 18_000_000_000)
+            try? await Task.sleep(nanoseconds: 45_000_000_000)
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self, self.connectAttemptID == attemptID, !self.phase.isConnected else { return }
+                if case .connecting(let p, _) = self.phase, p >= 50 { return }
+                self.syncTorLogFile()
                 let next = BridgeStore.shared.pickFailoverBridges(afterFailed: self.attemptedBridges, network: self.currentNetworkKind)
                 if !next.isEmpty {
                     self.failoverAttempts += 1
-                    self.appendLog("Мост не ответил за 18с → авто-переключение (#\(self.failoverAttempts))")
+                    self.appendLog("Мост не ответил за 45с → авто-переключение (#\(self.failoverAttempts))")
                     BrowserStore.shared.showToast("Смена моста на резервный…", symbol: "arrow.triangle.2.circlepath", style: .warning)
                     self.connect(resetFailover: false)
                 }
@@ -437,8 +461,11 @@ final class TorManager: ObservableObject {
 
     private func waitForControlFiles(controlPortFile: URL, cookieURL: URL, attemptID: UUID, timeoutSeconds: Double) async -> Data? {
         let deadline = Date().addingTimeInterval(timeoutSeconds)
+        var ticks = 0
         while Date() < deadline {
             if connectAttemptID != attemptID || Task.isCancelled { return nil }
+            ticks += 1
+            if ticks % 4 == 0 { syncTorLogFile() }
             if let text = try? String(contentsOf: controlPortFile, encoding: .utf8),
                text.contains("PORT="),
                let addrPart = text.components(separatedBy: "=").last?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -450,6 +477,27 @@ final class TorManager: ObservableObject {
             try? await Task.sleep(nanoseconds: 250_000_000)
         }
         return nil
+    }
+
+    private var lastSyncedTorLogLines: Set<String> = []
+
+    func syncTorLogFile() {
+        guard let dir = activeTorDir else { return }
+        let logURL = dir.appendingPathComponent("tor.log")
+        guard let content = try? String(contentsOf: logURL, encoding: .utf8) else { return }
+        let lines = content.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        for line in lines.suffix(24) where !lastSyncedTorLogLines.contains(line) {
+            lastSyncedTorLogLines.insert(line)
+            appendLog(line)
+        }
+    }
+
+    private func lastTorLogIssue() -> String? {
+        guard let dir = activeTorDir,
+              let content = try? String(contentsOf: dir.appendingPathComponent("tor.log"), encoding: .utf8) else { return nil }
+        let lines = content.components(separatedBy: .newlines).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        let bad = lines.last(where: { $0.contains("[err]") || $0.contains("[warn]") }) ?? lines.last
+        return bad.map { String($0.suffix(160)) }
     }
 
     private func attachController(
