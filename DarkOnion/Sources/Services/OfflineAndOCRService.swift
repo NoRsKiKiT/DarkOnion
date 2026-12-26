@@ -196,6 +196,8 @@ struct OCRTextBlock: Identifiable, Equatable {
     /// Normalized Vision coordinates (origin at bottom-left, 0...1)
     let boundingBox: CGRect
     var translatedText: String? = nil
+    var bgHex: String = "#121216"
+    var fgHex: String = "#FFFFFF"
 
     var displayText: String {
         if let t = translatedText, !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -221,12 +223,14 @@ enum ImageOCRService {
             }
             DispatchQueue.global(qos: .userInitiated).async {
                 autoreleasepool {
+                    let sampler = PixelColorSampler(cgImage: cgImage)
                     let request = VNRecognizeTextRequest { req, _ in
                         let observations = (req.results as? [VNRecognizedTextObservation]) ?? []
                         let blocks = observations.compactMap { obs -> OCRTextBlock? in
                             guard let text = obs.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines),
                                   !text.isEmpty else { return nil }
-                            return OCRTextBlock(text: text, boundingBox: obs.boundingBox)
+                            let colors = sampler?.sampleBubbleColors(boundingBox: obs.boundingBox) ?? ("#FFFFFF", "#111111")
+                            return OCRTextBlock(text: text, boundingBox: obs.boundingBox, bgHex: colors.0, fgHex: colors.1)
                         }
                         finish(blocks)
                     }
@@ -241,6 +245,73 @@ enum ImageOCRService {
                     }
                 }
             }
+        }
+    }
+
+    private final class PixelColorSampler {
+        let width: Int
+        let height: Int
+        private var bytes: [UInt8]
+
+        init?(cgImage: CGImage) {
+            let maxSide = 512
+            let scale = min(1.0, Double(maxSide) / Double(max(cgImage.width, cgImage.height)))
+            let w = max(16, Int(Double(cgImage.width) * scale))
+            let h = max(16, Int(Double(cgImage.height) * scale))
+            var data = [UInt8](repeating: 255, count: w * h * 4)
+            let cs = CGColorSpaceCreateDeviceRGB()
+            let drawn = data.withUnsafeMutableBytes { rawBuf -> Bool in
+                guard let base = rawBuf.baseAddress,
+                      let ctx = CGContext(
+                          data: base,
+                          width: w,
+                          height: h,
+                          bitsPerComponent: 8,
+                          bytesPerRow: w * 4,
+                          space: cs,
+                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                      ) else { return false }
+                ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+                return true
+            }
+            guard drawn else { return nil }
+            self.width = w
+            self.height = h
+            self.bytes = data
+        }
+
+        func sampleBubbleColors(boundingBox b: CGRect) -> (String, String) {
+            // Sample perimeter just outside text glyphs (Vision origin is bottom-left; CGContext bitmap origin is top-left)
+            let minX = max(0, Int((b.minX - 0.008) * CGFloat(width)))
+            let maxX = min(width - 1, Int((b.maxX + 0.008) * CGFloat(width)))
+            let minY = max(0, Int((1.0 - (b.maxY + 0.008)) * CGFloat(height)))
+            let maxY = min(height - 1, Int((1.0 - (b.minY - 0.008)) * CGFloat(height)))
+            let midX = (minX + maxX) / 2
+            let midY = (minY + maxY) / 2
+            let q1X = (minX + midX) / 2
+            let q3X = (midX + maxX) / 2
+            let points: [(Int, Int)] = [
+                (minX, minY), (q1X, minY), (midX, minY), (q3X, minY), (maxX, minY),
+                (minX, maxY), (q1X, maxY), (midX, maxY), (q3X, maxY), (maxX, maxY),
+                (minX, midY), (maxX, midY)
+            ]
+            var rs: [Int] = [], gs: [Int] = [], bs: [Int] = []
+            for (x, y) in points {
+                let offset = (y * width + x) * 4
+                guard offset + 2 < bytes.count else { continue }
+                rs.append(Int(bytes[offset]))
+                gs.append(Int(bytes[offset + 1]))
+                bs.append(Int(bytes[offset + 2]))
+            }
+            guard !rs.isEmpty else { return ("#FFFFFF", "#111111") }
+            rs.sort(); gs.sort(); bs.sort()
+            let r = rs[rs.count / 2]
+            let g = gs[gs.count / 2]
+            let bVal = bs[bs.count / 2]
+            let luminance = 0.299 * Double(r) + 0.587 * Double(g) + 0.114 * Double(bVal)
+            let bgHex = String(format: "#%02X%02X%02X", r, g, bVal)
+            let fgHex = luminance >= 145 ? "#111111" : "#FFFFFF"
+            return (bgHex, fgHex)
         }
     }
 

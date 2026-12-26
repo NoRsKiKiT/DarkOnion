@@ -14,6 +14,7 @@ final class BrowserStore: ObservableObject {
     @Published var history: [HistoryEntry] = []
     @Published var vaultCollections: [VaultCollection] = []
     @Published var vaultTags: [VaultTag] = []
+    @Published var readingList: [ReadingListItem] = []
 
     // Live UI state for active web page
     @Published var isLoading: Bool = false
@@ -89,6 +90,10 @@ final class BrowserStore: ObservableObject {
     var videoSeekCommand: ((Double) -> Void)?
     var videoSpeedCommand: ((Double) -> Void)?
     var videoPiPCommand: (() -> Void)?
+    var mediaPlayCommand: (() -> Void)?
+    var mediaPauseCommand: (() -> Void)?
+    var mediaTogglePlayCommand: (() -> Void)?
+    var mediaSeekToCommand: ((Double) -> Void)?
     var autoEnterPiPIfPlayingCommand: (() -> Void)?
     var translatePageCommand: ((String) -> Void)?
     var clearSiteDataCommand: ((String) -> Void)?
@@ -111,6 +116,7 @@ final class BrowserStore: ObservableObject {
     private let historyKey = "DarkOnion.History.v1"
     private let collectionsKey = "DarkOnion.VaultCollections.v1"
     private let tagsKey = "DarkOnion.VaultTags.v1"
+    private let readingListKey = "DarkOnion.ReadingList.v1"
 
     private init() {
         loadAll()
@@ -221,6 +227,9 @@ final class BrowserStore: ObservableObject {
     }
 
     func selectTab(_ tab: TabItem) {
+        if activeTabID != tab.id {
+            MediaNowPlayingService.shared.clear()
+        }
         activeScope = tab.scope
         activeTabID = tab.id
         if let idx = tabs.firstIndex(where: { $0.id == tab.id }) {
@@ -302,6 +311,7 @@ final class BrowserStore: ObservableObject {
         tabs.removeAll { $0.id == tab.id }
 
         if wasActive {
+            MediaNowPlayingService.shared.clear()
             if let next = tabs.first(where: { $0.scope == tabScope }) {
                 activeTabID = next.id
             } else if tabScope == .regular {
@@ -757,6 +767,60 @@ final class BrowserStore: ObservableObject {
         if let decoded = SecureCryptoBox.loadEncrypted([VaultTag].self, forKey: tagsKey) {
             vaultTags = decoded
         }
+        if let decoded = SecureCryptoBox.loadEncrypted([ReadingListItem].self, forKey: readingListKey) {
+            readingList = decoded
+        }
+    }
+
+    var isCurrentPageInReadingList: Bool {
+        guard let urlStr = activeTab?.urlString, !urlStr.isEmpty else { return false }
+        return readingList.contains { $0.urlString == urlStr }
+    }
+
+    func toggleCurrentPageInReadingList() {
+        guard let tab = activeTab, let urlStr = tab.urlString, !urlStr.isEmpty else { return }
+        if let idx = readingList.firstIndex(where: { $0.urlString == urlStr }) {
+            readingList.remove(at: idx)
+            saveReadingList()
+            showToast(L10n.t("Убрано из «Дочитать»", "Removed from Read Later"), symbol: "bookmark.slash", style: .info)
+        } else {
+            let item = ReadingListItem(
+                title: tab.title.isEmpty ? (tab.url?.host ?? urlStr) : tab.title,
+                urlString: urlStr,
+                scrollProgress: tab.scrollProgress,
+                savedAt: Date()
+            )
+            readingList.insert(item, at: 0)
+            if readingList.count > 120 { readingList.removeLast(readingList.count - 120) }
+            saveReadingList()
+            Haptics.success()
+            let pct = Int((tab.scrollProgress * 100).rounded())
+            showToast(pct > 2 ? L10n.t("Сохранено (\(pct)%)", "Saved (\(pct)%)") : L10n.t("Добавлено в «Дочитать»", "Added to Read Later"), symbol: "bookmark.fill", style: .success)
+        }
+    }
+
+    func openReadingItem(_ item: ReadingListItem) {
+        guard let url = URL(string: item.urlString) else { return }
+        let tab = newTab(scope: activeScope, url: url, makeActive: true)
+        if let idx = tabs.firstIndex(where: { $0.id == tab.id }) {
+            tabs[idx].scrollProgress = item.scrollProgress
+            saveTabs()
+        }
+    }
+
+    func removeReadingItem(_ item: ReadingListItem) {
+        readingList.removeAll { $0.id == item.id }
+        saveReadingList()
+    }
+
+    func updateActiveTabScrollProgress(_ progress: Double) {
+        guard let id = activeTabID,
+              let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
+        let clamped = max(0, min(1, progress))
+        if abs(tabs[idx].scrollProgress - clamped) >= 0.015 {
+            tabs[idx].scrollProgress = clamped
+            scheduleTabsSave()
+        }
     }
 
     private func scheduleTabsSave() {
@@ -815,5 +879,9 @@ final class BrowserStore: ObservableObject {
 
     private func saveCollections() {
         SecureCryptoBox.saveEncrypted(vaultCollections, forKey: collectionsKey)
+    }
+
+    private func saveReadingList() {
+        SecureCryptoBox.saveEncrypted(readingList, forKey: readingListKey)
     }
 }

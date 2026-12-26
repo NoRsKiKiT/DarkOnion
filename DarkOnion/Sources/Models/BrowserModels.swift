@@ -349,6 +349,18 @@ enum CookieBannerMode: String, CaseIterable, Codable, Identifiable {
     }
 }
 
+struct ReadingListItem: Codable, Identifiable, Hashable {
+    var id: UUID = UUID()
+    var title: String
+    var urlString: String
+    var scrollProgress: Double = 0
+    var savedAt: Date = Date()
+
+    var hostDisplay: String {
+        URL(string: urlString)?.host?.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression) ?? urlString
+    }
+}
+
 enum SitePermissionPolicy: String, Codable, CaseIterable, Identifiable {
     case ask = "ask"
     case allow = "allow"

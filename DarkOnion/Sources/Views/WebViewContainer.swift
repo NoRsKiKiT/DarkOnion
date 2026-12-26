@@ -318,6 +318,10 @@ struct WebViewContainer: UIViewRepresentable {
             store.videoSeekCommand = { [weak webView] delta in webView?.evaluateJavaScript("window.__darkOnionSeek && window.__darkOnionSeek(\(delta));", completionHandler: nil) }
             store.videoSpeedCommand = { [weak webView] rate in webView?.evaluateJavaScript("window.__darkOnionSetSpeed && window.__darkOnionSetSpeed(\(rate));", completionHandler: nil) }
             store.videoPiPCommand = { [weak webView] in webView?.evaluateJavaScript("window.__darkOnionTogglePiP && window.__darkOnionTogglePiP();", completionHandler: nil) }
+            store.mediaPlayCommand = { [weak webView] in webView?.evaluateJavaScript("window.__darkOnionMediaPlay && window.__darkOnionMediaPlay();", completionHandler: nil) }
+            store.mediaPauseCommand = { [weak webView] in webView?.evaluateJavaScript("window.__darkOnionMediaPause && window.__darkOnionMediaPause();", completionHandler: nil) }
+            store.mediaTogglePlayCommand = { [weak webView] in webView?.evaluateJavaScript("window.__darkOnionMediaToggle && window.__darkOnionMediaToggle();", completionHandler: nil) }
+            store.mediaSeekToCommand = { [weak webView] sec in webView?.evaluateJavaScript("window.__darkOnionMediaSeekTo && window.__darkOnionMediaSeekTo(\(sec));", completionHandler: nil) }
             store.autoEnterPiPIfPlayingCommand = { [weak webView] in
                 webView?.evaluateJavaScript("window.__darkOnionEnterPiPIfPlaying && window.__darkOnionEnterPiPIfPlaying();", completionHandler: nil)
             }
@@ -567,6 +571,16 @@ struct WebViewContainer: UIViewRepresentable {
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            if !parent.store.isEditingAddress,
+               let tabID = currentTabID,
+               tabID == parent.store.activeTabID {
+                let inset = scrollView.adjustedContentInset
+                let scrollable = scrollView.contentSize.height - scrollView.bounds.height + inset.top + inset.bottom
+                if scrollable > 40 {
+                    let progress = Double((scrollView.contentOffset.y + inset.top) / scrollable)
+                    parent.store.updateActiveTabScrollProgress(progress)
+                }
+            }
             guard parent.settings.autoHideBarOnScroll, !parent.store.isEditingAddress else { return }
             let y = scrollView.contentOffset.y
             let delta = y - lastScrollOffsetY
@@ -587,8 +601,23 @@ struct WebViewContainer: UIViewRepresentable {
             let isMainFrame = message.frameInfo.isMainFrame
             let currentHost = message.webView?.url?.host?.lowercased()
             Task { @MainActor in
-                if let b = dict["blocked"] as? Int { self.parent.settings.totalBlockedTrackers += b }
-                if let r = dict["redirect"] as? Int { self.parent.settings.totalBlockedRedirects += r }
+                if let b = dict["blocked"] as? Int {
+                    self.parent.settings.totalBlockedTrackers += b
+                    self.parent.settings.recordBlockedEvent(b)
+                }
+                if let r = dict["redirect"] as? Int {
+                    self.parent.settings.totalBlockedRedirects += r
+                    self.parent.settings.recordBlockedEvent(r)
+                }
+                if let mp = dict["mediaPlaybackState"] as? [String: Any] {
+                    MediaNowPlayingService.shared.update(
+                        title: (mp["title"] as? String) ?? "",
+                        host: (mp["host"] as? String) ?? "",
+                        duration: (mp["duration"] as? Double) ?? 0,
+                        currentTime: (mp["currentTime"] as? Double) ?? 0,
+                        isPlaying: (mp["playing"] as? Bool) ?? false
+                    )
+                }
                 if (dict["openVideoDownloader"] as? Bool) == true {
                     self.parent.store.cancelVideoHUDAutoHide()
                     self.parent.store.applySelectedVideo(dict: dict["selectedVideo"] as? [String: Any])
@@ -689,7 +718,9 @@ struct WebViewContainer: UIViewRepresentable {
                                     "y": Double(1.0 - bb.maxY),
                                     "w": Double(bb.width),
                                     "h": Double(bb.height),
-                                    "t": t
+                                    "t": t,
+                                    "bg": blocks[i].bgHex,
+                                    "fg": blocks[i].fgHex
                                 ])
                             }
                             guard !payload.isEmpty,
@@ -760,6 +791,7 @@ struct WebViewContainer: UIViewRepresentable {
                    ContentBlockerService.premiumAdAndAdultPopupDomains.contains(where: { host.hasSuffix($0) }) {
                     Task { @MainActor in
                         self.parent.settings.totalBlockedRedirects += 1
+                        self.parent.settings.recordBlockedEvent(1)
                     }
                     decisionHandler(.cancel)
                     return
@@ -827,9 +859,13 @@ struct WebViewContainer: UIViewRepresentable {
                         }
                     }
                 }
-                // Restore comic scroll position softly
-                if let saved = self.parent.store.activeTab?.scrollProgress, saved > 0.02 {
-                    let js = "setTimeout(function(){ window.scrollTo(0, document.body.scrollHeight * \(saved)); }, 250);"
+                // Restore comic / Read Later scroll position softly for this tab
+                if let tabID = self.currentTabID,
+                   let tab = self.parent.store.tabs.first(where: { $0.id == tabID }),
+                   tab.scrollProgress.isFinite,
+                   tab.scrollProgress > 0.02 {
+                    let clamped = max(0.0, min(1.0, tab.scrollProgress))
+                    let js = "setTimeout(function(){ var maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight); window.scrollTo(0, maxY * \(clamped)); }, 250);"
                     webView.evaluateJavaScript(js, completionHandler: nil)
                 }
                 if let tabID = self.currentTabID, !(self.parent.tab.scope == .vault && self.parent.settings.vaultBlurPreviews) {
@@ -851,6 +887,7 @@ struct WebViewContainer: UIViewRepresentable {
                destHost != sourceHost && !destHost.hasSuffix("." + sourceHost) && !sourceHost.hasSuffix("." + destHost) {
                 Task { @MainActor in
                     self.parent.settings.totalBlockedRedirects += 1
+                    self.parent.settings.recordBlockedEvent(1)
                     self.parent.store.showToast(L10n.t("Заблокирован рекламный редирект", "Ad redirect blocked"), symbol: "hand.raised.fill", style: .info)
                 }
                 return nil

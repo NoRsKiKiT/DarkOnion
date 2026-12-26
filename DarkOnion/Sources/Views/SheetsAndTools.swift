@@ -8,7 +8,6 @@ struct AddressEditorOverlay: View {
     @ObservedObject var store: BrowserStore
     @ObservedObject var settings: AppSettings
     let onVoiceTap: () -> Void
-    @FocusState private var fieldFocused: Bool
 
     private var matchedHistory: [HistoryEntry] {
         let q = store.addressInput.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -133,10 +132,10 @@ struct AddressEditorOverlay: View {
                                 HStack(spacing: 10) {
                                     Image(systemName: "clock")
                                         .font(.system(size: 13))
-                                        .foregroundStyle(.white.opacity(0.45))
+                                        .foregroundStyle(secondary)
                                     VStack(alignment: .leading, spacing: 1) {
-                                        Text(entry.title).font(.system(size: 14, weight: .medium)).foregroundStyle(.white).lineLimit(1)
-                                        Text(entry.urlString).font(.system(size: 11.5)).foregroundStyle(ThemePalette.secondaryText(highContrast: true)).lineLimit(1)
+                                        Text(entry.title).font(.system(size: 14, weight: .medium)).foregroundStyle(primary).lineLimit(1)
+                                        Text(entry.urlString).font(.system(size: 11.5)).foregroundStyle(secondary).lineLimit(1)
                                     }
                                     Spacer()
                                 }
@@ -149,14 +148,14 @@ struct AddressEditorOverlay: View {
                             }
                         }
                     }
-                    .background(RoundedRectangle(cornerRadius: 14).fill(ThemePalette.surface(pureOLED: settings.pureOLEDBlack)))
+                    .background(RoundedRectangle(cornerRadius: 14).fill(ThemePalette.surface(mode: settings.themeMode)))
                 }
 
-                Button("Отмена") {
+                Button(L10n.t("Отмена", "Cancel")) {
                     withAnimation(Motion.snappy()) { store.isEditingAddress = false }
                 }
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.72))
+                .foregroundStyle(.white.opacity(0.88))
                 .padding(.top, 4)
 
                 Spacer()
@@ -211,14 +210,14 @@ struct AddFavoriteSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Сайт") {
-                    TextField("Название", text: $title)
-                    TextField("https:// или .onion", text: $urlText)
+                Section(L10n.t("Сайт", "Site")) {
+                    TextField(L10n.t("Название", "Title"), text: $title)
+                    TextField(L10n.t("https:// или .onion", "https:// or .onion"), text: $urlText)
                         .keyboardType(.URL)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                 }
-                Section("Иконка") {
+                Section(L10n.t("Иконка", "Icon")) {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 10) {
                         ForEach(symbols, id: \.self) { sym in
                             Button {
@@ -226,7 +225,7 @@ struct AddFavoriteSheet: View {
                                 Haptics.selection()
                             } label: {
                                 TelegramSquircleIcon(symbol: sym, colors: [Color(hex: selectedHex), Color(hex: selectedHex).opacity(0.55)], size: 42)
-                                    .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(selectedSymbol == sym ? Color.white : .clear, lineWidth: 2))
+                                    .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(selectedSymbol == sym ? ThemePalette.primaryText(highContrast: true) : .clear, lineWidth: 2))
                             }
                             .buttonStyle(.plain)
                         }
@@ -241,7 +240,7 @@ struct AddFavoriteSheet: View {
                             } label: {
                                 Circle().fill(Color(hex: hex))
                                     .frame(width: 26, height: 26)
-                                    .overlay(Circle().strokeBorder(selectedHex == hex ? Color.white : .clear, lineWidth: 2))
+                                    .overlay(Circle().strokeBorder(selectedHex == hex ? ThemePalette.primaryText(highContrast: true) : .clear, lineWidth: 2))
                             }
                             .buttonStyle(.plain)
                         }
@@ -249,15 +248,16 @@ struct AddFavoriteSheet: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(ThemePalette.background(pureOLED: settings.pureOLEDBlack).ignoresSafeArea())
-            .navigationTitle(store.editingFavorite == nil ? "Добавить сайт" : "Изменить")
+            .background(ThemePalette.background(mode: settings.themeMode).ignoresSafeArea())
+            .navigationTitle(store.editingFavorite == nil ? L10n.t("Добавить сайт", "Add Site") : L10n.t("Изменить", "Edit"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Отмена") { dismiss() }.foregroundStyle(.white.opacity(0.8))
+                    Button(L10n.t("Отмена", "Cancel")) { dismiss() }
+                        .foregroundStyle(ThemePalette.primaryText(highContrast: true).opacity(0.85))
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Сохранить") {
+                    Button(L10n.t("Сохранить", "Save")) {
                         if var existing = store.editingFavorite {
                             existing.title = title.isEmpty ? existing.title : title
                             existing.urlString = BrowserStore.normalizeURLString(urlText)
@@ -271,7 +271,7 @@ struct AddFavoriteSheet: View {
                         dismiss()
                     }
                     .fontWeight(.semibold)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(ThemePalette.primaryText(highContrast: true))
                     .disabled(urlText.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
@@ -284,7 +284,7 @@ struct AddFavoriteSheet: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(ThemePalette.colorScheme)
     }
 }
 
@@ -458,31 +458,73 @@ struct BookmarksManagerView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        let primary = ThemePalette.primaryText(highContrast: true)
+        let rowBg = ThemePalette.surface(mode: settings.themeMode)
         NavigationStack {
             List {
-                ForEach(store.favorites) { fav in
-                    Button {
-                        store.openInput(fav.urlString)
-                        dismiss()
-                    } label: {
-                        HStack(spacing: 12) {
-                            FavoriteBrandIcon(item: fav, size: 36)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(fav.title).foregroundStyle(.white).font(.system(size: 15, weight: .semibold))
-                                Text(fav.urlString).foregroundStyle(.secondary).font(.system(size: 11.5)).lineLimit(1)
+                if !store.readingList.isEmpty {
+                    Section(L10n.t("Дочитать позже", "Read Later")) {
+                        ForEach(store.readingList) { item in
+                            Button {
+                                store.openReadingItem(item)
+                                dismiss()
+                            } label: {
+                                HStack(spacing: 12) {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(ThemePalette.online.opacity(0.16))
+                                            .frame(width: 32, height: 32)
+                                        Image(systemName: "bookmark.fill")
+                                            .font(.system(size: 13.5, weight: .semibold))
+                                            .foregroundStyle(ThemePalette.online)
+                                    }
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.title)
+                                            .foregroundStyle(primary)
+                                            .font(.system(size: 14.5, weight: .semibold))
+                                            .lineLimit(1)
+                                        let pct = Int((item.scrollProgress * 100).rounded())
+                                        Text(pct > 2 ? "\(item.hostDisplay) • \(pct)%" : item.hostDisplay)
+                                            .foregroundStyle(.secondary)
+                                            .font(.system(size: 11.5))
+                                            .lineLimit(1)
+                                    }
+                                }
+                            }
+                            .listRowBackground(rowBg)
+                            .swipeActions {
+                                Button(L10n.t("Удалить", "Delete"), role: .destructive) {
+                                    store.removeReadingItem(item)
+                                }
                             }
                         }
                     }
-                    .listRowBackground(ThemePalette.surface(pureOLED: settings.pureOLEDBlack))
-                    .swipeActions {
-                        Button("Удалить", role: .destructive) { store.deleteFavorite(fav) }
+                }
+                Section(L10n.t("Избранное", "Favorites")) {
+                    ForEach(store.favorites) { fav in
+                        Button {
+                            store.openInput(fav.urlString)
+                            dismiss()
+                        } label: {
+                            HStack(spacing: 12) {
+                                FavoriteBrandIcon(item: fav, size: 36)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(fav.title).foregroundStyle(primary).font(.system(size: 15, weight: .semibold))
+                                    Text(fav.urlString).foregroundStyle(.secondary).font(.system(size: 11.5)).lineLimit(1)
+                                }
+                            }
+                        }
+                        .listRowBackground(rowBg)
+                        .swipeActions {
+                            Button(L10n.t("Удалить", "Delete"), role: .destructive) { store.deleteFavorite(fav) }
+                        }
                     }
                 }
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-            .background(ThemePalette.background(pureOLED: settings.pureOLEDBlack).ignoresSafeArea())
-            .navigationTitle("Избранное")
+            .background(ThemePalette.background(mode: settings.themeMode).ignoresSafeArea())
+            .navigationTitle(L10n.t("Избранное", "Favorites"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -490,14 +532,14 @@ struct BookmarksManagerView: View {
                         store.editingFavorite = nil
                         dismiss()
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { store.showAddFavoriteSheet = true }
-                    } label: { Image(systemName: "plus").foregroundStyle(.white) }
+                    } label: { Image(systemName: "plus").foregroundStyle(primary) }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Готово") { dismiss() }.foregroundStyle(.white)
+                    Button(L10n.t("Готово", "Done")) { dismiss() }.foregroundStyle(primary)
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(ThemePalette.colorScheme)
     }
 }
 
@@ -507,11 +549,13 @@ struct HistoryView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        let primary = ThemePalette.primaryText(highContrast: true)
+        let rowBg = ThemePalette.surface(mode: settings.themeMode)
         NavigationStack {
             List {
                 if store.history.isEmpty {
-                    Text("История пуста").foregroundStyle(.secondary)
-                        .listRowBackground(ThemePalette.surface(pureOLED: settings.pureOLEDBlack))
+                    Text(L10n.t("История пуста", "History is empty")).foregroundStyle(.secondary)
+                        .listRowBackground(rowBg)
                 } else {
                     ForEach(store.history) { entry in
                         Button {
@@ -519,29 +563,29 @@ struct HistoryView: View {
                             dismiss()
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(entry.title).foregroundStyle(.white).font(.system(size: 14.5, weight: .medium)).lineLimit(1)
+                                Text(entry.title).foregroundStyle(primary).font(.system(size: 14.5, weight: .medium)).lineLimit(1)
                                 Text(entry.urlString).foregroundStyle(.secondary).font(.system(size: 11.5)).lineLimit(1)
                             }
                         }
-                        .listRowBackground(ThemePalette.surface(pureOLED: settings.pureOLEDBlack))
+                        .listRowBackground(rowBg)
                     }
                 }
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-            .background(ThemePalette.background(pureOLED: settings.pureOLEDBlack).ignoresSafeArea())
-            .navigationTitle("История")
+            .background(ThemePalette.background(mode: settings.themeMode).ignoresSafeArea())
+            .navigationTitle(L10n.t("История", "History"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Очистить") { store.clearHistory() }.foregroundStyle(ThemePalette.danger)
+                    Button(L10n.t("Очистить", "Clear")) { store.clearHistory() }.foregroundStyle(ThemePalette.danger)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Готово") { dismiss() }.foregroundStyle(.white)
+                    Button(L10n.t("Готово", "Done")) { dismiss() }.foregroundStyle(primary)
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(ThemePalette.colorScheme)
     }
 }
 
@@ -661,86 +705,91 @@ struct QuickLookPreview: UIViewControllerRepresentable {
 struct ReaderModeView: View {
     let title: String
     let blocks: [String]
+    @ObservedObject private var settings = AppSettings.shared
     @Environment(\.dismiss) private var dismiss
     @State private var fontSize: CGFloat = 17
 
     var body: some View {
+        let primary = ThemePalette.primaryText(highContrast: true)
+        let bodyText = ThemePalette.primaryText(highContrast: false)
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(title)
                         .font(.system(size: fontSize + 8, weight: .bold, design: .serif))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(primary)
                     ForEach(Array(blocks.enumerated()), id: \.offset) { _, raw in
                         let parts = raw.split(separator: "::", maxSplits: 1).map(String.init)
                         let tag = parts.first ?? "p"
                         let text = parts.count > 1 ? parts[1] : raw
                         Text(text)
                             .font(.system(size: tag.hasPrefix("h") ? fontSize + 3 : fontSize, weight: tag.hasPrefix("h") ? .semibold : .regular, design: .serif))
-                            .foregroundStyle(Color(hex: "E5E7EB"))
+                            .foregroundStyle(bodyText)
                             .lineSpacing(5)
                     }
                 }
                 .padding(20)
             }
-            .background(Color.black.ignoresSafeArea())
-            .navigationTitle("Чтение OLED")
+            .background(ThemePalette.background(mode: settings.themeMode).ignoresSafeArea())
+            .navigationTitle(settings.themeMode == .oled ? L10n.t("Чтение OLED", "OLED Reader") : L10n.t("Чтение", "Reader"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     HStack {
-                        Button("A-") { fontSize = max(13, fontSize - 2) }.foregroundStyle(.white)
-                        Button("A+") { fontSize = min(26, fontSize + 2) }.foregroundStyle(.white)
+                        Button("A-") { fontSize = max(13, fontSize - 2) }.foregroundStyle(primary)
+                        Button("A+") { fontSize = min(26, fontSize + 2) }.foregroundStyle(primary)
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Закрыть") { dismiss() }.foregroundStyle(.white)
+                    Button(L10n.t("Закрыть", "Close")) { dismiss() }.foregroundStyle(primary)
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(ThemePalette.colorScheme)
     }
 }
 
 struct SiteSecuritySheet: View {
     @ObservedObject var store: BrowserStore
     @ObservedObject var tor: TorManager
+    @ObservedObject private var settings = AppSettings.shared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         let url = store.activeTab?.url
         let isOnion = url?.host?.hasSuffix(".onion") == true
         let isHTTPS = url?.scheme?.lowercased() == "https"
+        let primary = ThemePalette.primaryText(highContrast: true)
         NavigationStack {
             List {
-                Section("Соединение") {
-                    row("Адрес", url?.host ?? "—")
-                    row("Протокол", isOnion ? "Tor v3 Onion (E2EE)" : (isHTTPS ? "HTTPS TLS" : "HTTP"))
-                    row("Маршрут", tor.phase.isConnected ? tor.activeTransportLabel : "Без Tor")
-                    row("Пинг", tor.currentLatencyMs > 0 ? "\(tor.currentLatencyMs) мс" : "—")
+                Section(L10n.t("Соединение", "Connection")) {
+                    row(L10n.t("Адрес", "Host"), url?.host ?? "—")
+                    row(L10n.t("Протокол", "Protocol"), isOnion ? "Tor v3 Onion (E2EE)" : (isHTTPS ? "HTTPS TLS" : "HTTP"))
+                    row(L10n.t("Маршрут", "Route"), tor.phase.isConnected ? tor.activeTransportLabel : L10n.t("Без Tor", "Direct"))
+                    row(L10n.t("Пинг", "Ping"), tor.currentLatencyMs > 0 ? "\(tor.currentLatencyMs) \(L10n.t("мс", "ms"))" : "—")
                 }
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-            .background(Color.black.ignoresSafeArea())
-            .navigationTitle("Безопасность")
+            .background(ThemePalette.background(mode: settings.themeMode).ignoresSafeArea())
+            .navigationTitle(L10n.t("Безопасность", "Security"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Готово") { dismiss() }.foregroundStyle(.white)
+                    Button(L10n.t("Готово", "Done")) { dismiss() }.foregroundStyle(primary)
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(ThemePalette.colorScheme)
     }
 
     private func row(_ k: String, _ v: String) -> some View {
         HStack {
-            Text(k).foregroundStyle(.white)
+            Text(k).foregroundStyle(ThemePalette.primaryText(highContrast: true))
             Spacer()
             Text(v).foregroundStyle(.secondary).lineLimit(1)
         }
-        .listRowBackground(ThemePalette.surface(pureOLED: true))
+        .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
     }
 }
 

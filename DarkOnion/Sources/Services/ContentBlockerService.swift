@@ -458,6 +458,41 @@ final class ContentBlockerService {
         if (lastActiveVideo && lastActiveVideo.readyState >= 1) return lastActiveVideo;
         return vs.length ? vs[0] : null;
       }
+      function findBestMediaElement() {
+        var vs = document.querySelectorAll ? document.querySelectorAll('video, audio') : [];
+        for (var i = 0; i < vs.length; i++) {
+          if (!vs[i].paused && !vs[i].ended) return vs[i];
+        }
+        if (lastActiveVideo) return lastActiveVideo;
+        return vs.length ? vs[0] : null;
+      }
+      function emitMediaState(el) {
+        try {
+          if (!el) return;
+          var t = (document.title || location.hostname || 'DarkOnion').trim();
+          var host = location.hostname || '';
+          var dur = isFinite(el.duration) ? el.duration : 0;
+          var cur = isFinite(el.currentTime) ? el.currentTime : 0;
+          notifyVideo({ mediaPlaybackState: { playing: !el.paused && !el.ended, title: t, host: host, duration: dur, currentTime: cur } });
+        } catch(e) {}
+      }
+      var lastMediaEmit = 0;
+      document.addEventListener('timeupdate', function(e) {
+        var tag = e.target && e.target.tagName;
+        if (tag !== 'VIDEO' && tag !== 'AUDIO') return;
+        var now = Date.now();
+        if (now - lastMediaEmit < 1200) return;
+        lastMediaEmit = now;
+        emitMediaState(e.target);
+      }, true);
+      document.addEventListener('pause', function(e) {
+        var tag = e.target && e.target.tagName;
+        if (tag === 'VIDEO' || tag === 'AUDIO') emitMediaState(e.target);
+      }, true);
+      document.addEventListener('ended', function(e) {
+        var tag = e.target && e.target.tagName;
+        if (tag === 'VIDEO' || tag === 'AUDIO') emitMediaState(e.target);
+      }, true);
       function enablePiPAttrs(video) {
         try {
           video.disablePictureInPicture = false;
@@ -466,6 +501,41 @@ final class ContentBlockerService {
           video.setAttribute('autopictureinpicture', '');
         } catch(e) {}
       }
+      window.__darkOnionSeek = function(delta) {
+        var m = findBestMediaElement();
+        if (!m) return false;
+        try { m.currentTime = Math.max(0, (m.currentTime || 0) + (delta || 0)); emitMediaState(m); return true; } catch(e) { return false; }
+      };
+      window.__darkOnionMediaSeekTo = function(sec) {
+        var m = findBestMediaElement();
+        if (!m) return false;
+        try { m.currentTime = Math.max(0, sec || 0); emitMediaState(m); return true; } catch(e) { return false; }
+      };
+      window.__darkOnionSetSpeed = function(rate) {
+        var m = findBestMediaElement();
+        if (!m) return false;
+        try { m.playbackRate = Math.max(0.25, Math.min(4.0, rate || 1.0)); return true; } catch(e) { return false; }
+      };
+      window.__darkOnionMediaPlay = function() {
+        var m = findBestMediaElement();
+        if (!m) return false;
+        try { var p = m.play(); if (p && p.catch) p.catch(function(){}); emitMediaState(m); return true; } catch(e) { return false; }
+      };
+      window.__darkOnionMediaPause = function() {
+        var m = findBestMediaElement();
+        if (!m) return false;
+        try { m.pause(); emitMediaState(m); return true; } catch(e) { return false; }
+      };
+      window.__darkOnionMediaToggle = function() {
+        var m = findBestMediaElement();
+        if (!m) return false;
+        try {
+          if (m.paused) { var p = m.play(); if (p && p.catch) p.catch(function(){}); }
+          else { m.pause(); }
+          emitMediaState(m);
+          return true;
+        } catch(e) { return false; }
+      };
       window.__darkOnionTogglePiP = function() {
         var v = findBestPiPVideo();
         if (!v) return false;
@@ -508,16 +578,19 @@ final class ContentBlockerService {
         return false;
       };
       document.addEventListener('playing', function(e) {
-        if (e.target && e.target.tagName === 'VIDEO') {
-          lastActiveVideo = e.target;
-          enablePiPAttrs(e.target);
-          attachPlayerButton(e.target);
+        if (e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'AUDIO')) {
+          if (e.target.tagName === 'VIDEO') {
+            lastActiveVideo = e.target;
+            enablePiPAttrs(e.target);
+            attachPlayerButton(e.target);
+          }
+          emitMediaState(e.target);
         }
       }, true);
     })();
     """#
 
-    // Real-Time In-Page Webpage + Image Text Overlay Translator (auto-translates visible text & comic panels!)
+    // Real-Time In-Page Webpage + Image Text Overlay Translator (replaces comic/image text in-place using matched bubble colors!)
     static func livePageTranslateScriptSource(target: String = "ru") -> String {
         let safeTarget = target == "en" ? "en" : "ru"
         return #"""
@@ -571,8 +644,10 @@ final class ContentBlockerService {
               var host = img.parentElement;
               if (!host) continue;
               if (window.getComputedStyle(host).position === 'static') host.style.position = 'relative';
-              var old = host.querySelector('.__do-ocr-layer[data-src="' + imgUrl.replace(/"/g, '') + '"]');
-              if (old) old.remove();
+              var existing = host.querySelectorAll('.__do-ocr-layer');
+              for (var k = existing.length - 1; k >= 0; k--) {
+                if (existing[k].getAttribute('data-src') === imgUrl) existing[k].remove();
+              }
               var rect = img.getBoundingClientRect();
               if (rect.width < 120 || rect.height < 80) continue;
               var layer = document.createElement('div');
@@ -582,12 +657,18 @@ final class ContentBlockerService {
               for (var j = 0; j < blocks.length; j++) {
                 var b = blocks[j];
                 if (!b || !b.t) continue;
+                var padX = Math.max(0.008, b.w * 0.08);
+                var padY = Math.max(0.006, b.h * 0.14);
+                var lx = Math.max(0, (b.x - padX)) * 100;
+                var ty = Math.max(0, (b.y - padY)) * 100;
+                var bw = Math.min(100 - lx, (b.w + padX * 2) * 100);
+                var bh = Math.min(100 - ty, (b.h + padY * 2) * 100);
+                var pxH = Math.max(8.5, Math.min(20, b.h * img.offsetHeight * 0.72));
+                var bgCol = b.bg || '#FFFFFF';
+                var fgCol = b.fg || '#111111';
                 var box = document.createElement('div');
-                var bw = Math.max(4, b.w * 100);
-                var bh = Math.max(3, b.h * 100);
-                var pxH = Math.max(9, Math.min(20, b.h * img.offsetHeight * 0.68));
                 box.textContent = b.t;
-                box.style.cssText = 'position:absolute;left:' + (b.x * 100) + '%;top:' + (b.y * 100) + '%;width:' + bw + '%;min-height:' + bh + '%;display:flex;align-items:center;justify-content:center;text-align:center;background:rgba(12,12,16,0.84);color:#fff;border:0.5px solid rgba(255,255,255,0.22);border-radius:4px;padding:1px 3px;box-sizing:border-box;font:600 ' + pxH + 'px/1.08 -apple-system,sans-serif;word-break:break-word;';
+                box.style.cssText = 'position:absolute;left:' + lx + '%;top:' + ty + '%;width:' + bw + '%;min-height:' + bh + '%;display:flex;align-items:center;justify-content:center;text-align:center;background:' + bgCol + ';color:' + fgCol + ';border-radius:4px;padding:1px 2px;box-sizing:border-box;font:700 ' + pxH + 'px/1.05 -apple-system,sans-serif;word-break:break-word;box-shadow:0 0 2px ' + bgCol + ';';
                 layer.appendChild(box);
               }
               host.appendChild(layer);

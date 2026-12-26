@@ -101,6 +101,13 @@ final class AppSettings: ObservableObject {
     // MARK: - Metrics
     @Published var totalBlockedTrackers: Int { didSet { save(totalBlockedTrackers, "totalBlockedTrackers") } }
     @Published var totalBlockedRedirects: Int { didSet { save(totalBlockedRedirects, "totalBlockedRedirects") } }
+    @Published var dailyBlockedStats: [String: Int] {
+        didSet {
+            if let data = try? JSONEncoder().encode(dailyBlockedStats) {
+                defaults.set(data, forKey: "dailyBlockedStats")
+            }
+        }
+    }
 
     private init() {
         defaults.register(defaults: [
@@ -265,6 +272,46 @@ final class AppSettings: ObservableObject {
         updateCheckViaTor = defaults.bool(forKey: "updateCheckViaTor")
         totalBlockedTrackers = defaults.integer(forKey: "totalBlockedTrackers")
         totalBlockedRedirects = defaults.integer(forKey: "totalBlockedRedirects")
+        if let data = defaults.data(forKey: "dailyBlockedStats"),
+           let decoded = try? JSONDecoder().decode([String: Int].self, from: data) {
+            dailyBlockedStats = decoded
+        } else {
+            dailyBlockedStats = [:]
+        }
+    }
+
+    private static let dayKeyFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    func recordBlockedEvent(_ count: Int) {
+        guard count > 0 else { return }
+        let key = Self.dayKeyFormatter.string(from: Date())
+        var updated = dailyBlockedStats
+        updated[key, default: 0] += count
+        // Prune entries older than 14 days
+        let cutoff = Calendar.current.date(byAdding: .day, value: -14, to: Date()) ?? Date()
+        let cutoffKey = Self.dayKeyFormatter.string(from: cutoff)
+        updated = updated.filter { $0.key >= cutoffKey }
+        dailyBlockedStats = updated
+    }
+
+    func last7DaysBlockedSeries() -> [(label: String, count: Int)] {
+        let cal = Calendar.current
+        let labelFmt = DateFormatter()
+        labelFmt.locale = Locale(identifier: language == .en ? "en_US" : "ru_RU")
+        labelFmt.dateFormat = "EE"
+        var result: [(String, Int)] = []
+        for offset in (0..<7).reversed() {
+            guard let date = cal.date(byAdding: .day, value: -offset, to: Date()) else { continue }
+            let key = Self.dayKeyFormatter.string(from: date)
+            let shortLabel = labelFmt.string(from: date).replacingOccurrences(of: ".", with: "").capitalized
+            result.append((shortLabel, dailyBlockedStats[key] ?? 0))
+        }
+        return result
     }
 
     var uiFontWeightTitle: String {

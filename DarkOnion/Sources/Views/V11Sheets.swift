@@ -530,27 +530,35 @@ struct OCRTranslatorSheet: View {
 
     private func ocrOverlayBadge(for block: OCRTextBlock, fit: CGRect) -> some View {
         let b: CGRect = block.boundingBox
-        let boxW: CGFloat = max(24, b.width * fit.width)
-        let boxH: CGFloat = max(14, b.height * fit.height)
+        let padX: CGFloat = max(4, b.width * fit.width * 0.09)
+        let padY: CGFloat = max(2, b.height * fit.height * 0.14)
+        let boxW: CGFloat = max(24, b.width * fit.width + padX * 2)
+        let boxH: CGFloat = max(14, b.height * fit.height + padY * 2)
         let cx: CGFloat = fit.minX + b.midX * fit.width
         let cy: CGFloat = fit.minY + (1.0 - b.midY) * fit.height
         let isTranslated: Bool = !(block.translatedText ?? "").isEmpty
-        let fontSize: CGFloat = max(9, min(20, boxH * 0.72))
-        let fillColor: Color = isTranslated ? Color.black.opacity(0.84) : Color(hex: "0A84FF").opacity(0.32)
-        let strokeColor: Color = isTranslated ? Color.white.opacity(0.18) : Color(hex: "0A84FF").opacity(0.75)
+        let fontSize: CGFloat = max(8.5, min(20, b.height * fit.height * 0.78))
+        let fillColor: Color = isTranslated ? Color(hex: block.bgHex) : Color(hex: "0A84FF").opacity(0.28)
+        let textColor: Color = isTranslated ? Color(hex: block.fgHex) : Color.white
         let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
 
         return Text(block.displayText)
-            .font(.system(size: fontSize, weight: .semibold))
-            .foregroundStyle(isTranslated ? Color.white : Color.white.opacity(0.95))
+            .font(.system(size: fontSize, weight: .bold))
+            .foregroundStyle(textColor)
             .multilineTextAlignment(.center)
-            .lineLimit(3)
-            .minimumScaleFactor(0.42)
-            .padding(.horizontal, 3)
+            .lineLimit(4)
+            .minimumScaleFactor(0.38)
+            .padding(.horizontal, 2)
             .padding(.vertical, 1)
-            .frame(width: boxW + 6, height: boxH + 4)
+            .frame(width: boxW, height: boxH)
             .background(shape.fill(fillColor))
-            .overlay(shape.strokeBorder(strokeColor, lineWidth: isTranslated ? 0.5 : 0.8))
+            .shadow(color: isTranslated ? fillColor.opacity(0.95) : .clear, radius: 1.5)
+            .overlay(
+                shape.strokeBorder(
+                    isTranslated ? Color.clear : Color(hex: "0A84FF").opacity(0.7),
+                    lineWidth: 0.75
+                )
+            )
             .position(x: cx, y: cy)
             .animation(.easeInOut(duration: 0.22), value: block.translatedText)
     }
@@ -580,119 +588,6 @@ private struct TranslationPresentationModifier: ViewModifier {
         #else
         content
         #endif
-    }
-}
-
-// MARK: - Floating Advanced Video HUD (±10s, 0.5x-3x Speed, PiP, Max Brightness, Screen Lock)
-
-struct VideoHUDOverlay: View {
-    @ObservedObject var store: BrowserStore
-    @ObservedObject var settings: AppSettings
-    @State private var originalBrightness: CGFloat = UIScreen.main.brightness
-    private let speeds: [Double] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0]
-
-    private var isLight: Bool { settings.themeMode == .light }
-    private var iconTint: Color { isLight ? Color(hex: "1C1C1E") : .white }
-
-    var body: some View {
-        HStack(spacing: 12) {
-            if store.videoLocked {
-                Button {
-                    store.videoLocked = false
-                    store.bumpVideoHUDTimer()
-                    Haptics.medium()
-                } label: {
-                    Label(L10n.t("Разблокировать экран", "Unlock Screen"), systemImage: "lock.open.fill")
-                        .font(ThemePalette.uiFont(13, weight: .semibold))
-                        .foregroundStyle(iconTint)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                }
-            } else {
-                Button { store.videoSeekCommand?(-10); store.bumpVideoHUDTimer(); Haptics.light() } label: {
-                    Image(systemName: "gobackward.10").font(.system(size: 18)).foregroundStyle(iconTint)
-                }
-                Menu {
-                    ForEach(speeds, id: \.self) { sp in
-                        Button("\(String(format: "%g", sp))×") {
-                            store.videoSpeed = sp
-                            store.videoSpeedCommand?(sp)
-                            store.bumpVideoHUDTimer()
-                            Haptics.selection()
-                        }
-                    }
-                } label: {
-                    Text("\(String(format: "%g", store.videoSpeed))×")
-                        .font(.system(size: 13, weight: .bold, design: .monospaced))
-                        .foregroundStyle(iconTint)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(iconTint.opacity(0.16)))
-                }
-                Button { store.videoSeekCommand?(10); store.bumpVideoHUDTimer(); Haptics.light() } label: {
-                    Image(systemName: "goforward.10").font(.system(size: 18)).foregroundStyle(iconTint)
-                }
-                Button { store.videoPiPCommand?(); store.bumpVideoHUDTimer(); Haptics.light() } label: {
-                    Image(systemName: "pip.enter").font(.system(size: 16)).foregroundStyle(iconTint)
-                }
-                Button {
-                    store.cancelVideoHUDAutoHide()
-                    if let pick = store.pickActiveVideoCommand {
-                        pick()
-                    } else {
-                        store.showVideoDownloader = true
-                    }
-                    Haptics.medium()
-                } label: {
-                    Image(systemName: "arrow.down.to.line")
-                        .font(.system(size: 15.5, weight: .semibold))
-                        .foregroundStyle(Color(hex: "0A84FF"))
-                }
-                Button {
-                    if store.videoBrightnessBoost {
-                        UIScreen.main.brightness = originalBrightness
-                    } else {
-                        originalBrightness = UIScreen.main.brightness
-                        UIScreen.main.brightness = 1.0
-                    }
-                    store.videoBrightnessBoost.toggle()
-                    store.bumpVideoHUDTimer()
-                    Haptics.selection()
-                } label: {
-                    Image(systemName: store.videoBrightnessBoost ? "sun.max.fill" : "sun.max")
-                        .font(.system(size: 16))
-                        .foregroundStyle(store.videoBrightnessBoost ? Color(hex: "FBBF24") : iconTint)
-                }
-                Button { store.videoLocked = true; store.cancelVideoHUDAutoHide(); Haptics.medium() } label: {
-                    Image(systemName: "lock.fill").font(.system(size: 15)).foregroundStyle(iconTint)
-                }
-                Button {
-                    if store.videoBrightnessBoost {
-                        UIScreen.main.brightness = originalBrightness
-                        store.videoBrightnessBoost = false
-                    }
-                    store.cancelVideoHUDAutoHide()
-                    store.showVideoHUD = false
-                } label: {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 17)).foregroundStyle(iconTint.opacity(0.60))
-                }
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background {
-            LiquidGlassBackground(shape: Capsule(), tintOpacity: settings.glassOpacity, interactive: true)
-        }
-        .onAppear {
-            if !store.videoLocked { store.bumpVideoHUDTimer() }
-        }
-        .onDisappear {
-            store.cancelVideoHUDAutoHide()
-            if store.videoBrightnessBoost {
-                UIScreen.main.brightness = originalBrightness
-                store.videoBrightnessBoost = false
-            }
-        }
     }
 }
 

@@ -381,6 +381,8 @@ struct SettingsView: View {
                     Spacer()
                     Text("\(settings.totalBlockedRedirects)").foregroundStyle(ThemePalette.online).font(.system(size: 13.5, design: .monospaced))
                 }.listRowBackground(rowBg)
+                BlockedStatsSparklineCard(settings: settings)
+                    .listRowBackground(rowBg)
             }
             Section(L10n.t("Cookie-баннеры (как в Safari)", "Cookie Banners (Safari-style)")) {
                 Picker(L10n.t("Блокировка баннеров", "Cookie Banner Mode"), selection: $settings.cookieBannerMode) {
@@ -933,5 +935,79 @@ private struct GitHubUpdatesSheet: View {
             Text(val).font(.system(size: 13.5, design: .monospaced)).foregroundStyle(textSecondary).lineLimit(1)
         }
         .listRowBackground(rowBg)
+    }
+}
+
+private struct BlockedStatsSparklineCard: View {
+    @ObservedObject var settings: AppSettings
+
+    var body: some View {
+        let series = settings.last7DaysBlockedSeries()
+        let todayCount = series.last?.count ?? 0
+        let weekTotal = series.reduce(0) { $0 + $1.count }
+        let maxVal = max(1, series.map(\.count).max() ?? 1)
+        let accent = ThemePalette.online
+        let secondary = ThemePalette.secondaryText(highContrast: true)
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(L10n.t("Заблокировано за 7 дней", "Blocked (Last 7 Days)"))
+                    .font(ThemePalette.uiFont(12.5, weight: .semibold))
+                    .foregroundStyle(secondary)
+                Spacer()
+                Text(L10n.t("Сегодня: \(todayCount) • Неделя: \(weekTotal)", "Today: \(todayCount) • 7d: \(weekTotal)"))
+                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(accent)
+            }
+
+            GeometryReader { geo in
+                let w = geo.size.width
+                let h = geo.size.height - 14
+                let stepX = series.count > 1 ? w / CGFloat(series.count - 1) : w
+                let points: [CGPoint] = series.enumerated().map { idx, item in
+                    let x = CGFloat(idx) * stepX
+                    let ratio = CGFloat(item.count) / CGFloat(maxVal)
+                    let y = h - ratio * (h - 6) - 3
+                    return CGPoint(x: x, y: y)
+                }
+
+                ZStack(alignment: .bottomLeading) {
+                    if points.count >= 2 {
+                        Path { p in
+                            p.move(to: CGPoint(x: points[0].x, y: h))
+                            for pt in points { p.addLine(to: pt) }
+                            p.addLine(to: CGPoint(x: points.last!.x, y: h))
+                            p.closeSubpath()
+                        }
+                        .fill(LinearGradient(colors: [accent.opacity(0.28), accent.opacity(0.02)], startPoint: .top, endPoint: .bottom))
+
+                        Path { p in
+                            p.move(to: points[0])
+                            for pt in points.dropFirst() { p.addLine(to: pt) }
+                        }
+                        .stroke(accent, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+
+                        ForEach(Array(points.enumerated()), id: \.offset) { idx, pt in
+                            Circle()
+                                .fill(idx == points.count - 1 ? accent : accent.opacity(0.7))
+                                .frame(width: idx == points.count - 1 ? 6 : 4, height: idx == points.count - 1 ? 6 : 4)
+                                .position(pt)
+                        }
+                    }
+
+                    HStack(spacing: 0) {
+                        ForEach(Array(series.enumerated()), id: \.offset) { _, item in
+                            Text(item.label)
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(secondary.opacity(0.8))
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+                    .frame(height: 12)
+                }
+            }
+            .frame(height: 62)
+        }
+        .padding(.vertical, 6)
     }
 }

@@ -471,6 +471,17 @@ struct RootBrowserView: View {
                         }
                     }
                     shieldMenuRow(
+                        symbol: store.isCurrentPageInReadingList ? "bookmark.fill" : "bookmark",
+                        title: store.isCurrentPageInReadingList
+                            ? L10n.t("Убрать из «Дочитать»", "Remove from Read Later")
+                            : L10n.t("Дочитать позже", "Read Later"),
+                        trailingDot: store.isCurrentPageInReadingList ? settings.accentPalette.color : nil,
+                        fg: fg
+                    ) {
+                        closeShieldMenu()
+                        store.toggleCurrentPageInReadingList()
+                    }
+                    shieldMenuRow(
                         symbol: "arrow.down.doc",
                         title: L10n.t("Скачать сайт оффлайн", "Save Site Offline"),
                         fg: fg
