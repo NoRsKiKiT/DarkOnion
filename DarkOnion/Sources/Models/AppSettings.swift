@@ -89,7 +89,6 @@ final class AppSettings: ObservableObject {
     @Published var gyroParallaxEnabled: Bool { didSet { save(gyroParallaxEnabled, "gyroParallaxEnabled") } }
     @Published var forceDarkWebsites: Bool { didSet { save(forceDarkWebsites, "forceDarkWebsites") } }
     @Published var comicBrightnessDimmer: Double { didSet { save(comicBrightnessDimmer, "comicBrightnessDimmer") } }
-    @Published var comicStripMode: Bool { didSet { save(comicStripMode, "comicStripMode") } }
     @Published var comicTapTurnPages: Bool { didSet { save(comicTapTurnPages, "comicTapTurnPages") } }
     @Published var selectedAppIcon: AlternateIconChoice { didSet { save(selectedAppIcon.rawValue, "selectedAppIcon") } }
     @Published var hapticsEnabled: Bool { didSet { save(hapticsEnabled, "hapticsEnabled") } }
@@ -169,7 +168,6 @@ final class AppSettings: ObservableObject {
             "gyroParallaxEnabled": true,
             "forceDarkWebsites": false,
             "comicBrightnessDimmer": 0.0,
-            "comicStripMode": false,
             "comicTapTurnPages": false,
             "selectedAppIcon": AlternateIconChoice.obsidian.rawValue,
             "hapticsEnabled": true,
@@ -262,7 +260,6 @@ final class AppSettings: ObservableObject {
         gyroParallaxEnabled = defaults.bool(forKey: "gyroParallaxEnabled")
         forceDarkWebsites = defaults.bool(forKey: "forceDarkWebsites")
         comicBrightnessDimmer = defaults.double(forKey: "comicBrightnessDimmer")
-        comicStripMode = defaults.bool(forKey: "comicStripMode")
         comicTapTurnPages = defaults.bool(forKey: "comicTapTurnPages")
         selectedAppIcon = AlternateIconChoice(rawValue: defaults.string(forKey: "selectedAppIcon") ?? "") ?? .obsidian
         hapticsEnabled = defaults.bool(forKey: "hapticsEnabled")

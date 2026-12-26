@@ -99,7 +99,6 @@ struct WebViewContainer: UIViewRepresentable {
         let effectiveCookie = pref.cookieModeOverride ?? settings.cookieBannerMode
         let darkOn = pref.forceDarkCSS ?? settings.forceDarkWebsites
         let effectiveAutoplayBlock = pref.blockAutoplay ?? settings.blockAutoplay
-        let effectiveComicStrip = pref.comicStripMode ?? settings.comicStripMode
         let effectiveZoom = pref.pageZoom ?? settings.defaultPageZoom
         config.mediaTypesRequiringUserActionForPlayback = effectiveAutoplayBlock ? .all : []
 
@@ -127,9 +126,6 @@ struct WebViewContainer: UIViewRepresentable {
         }
         if darkOn {
             ucc.addUserScript(WKUserScript(source: ContentBlockerService.forceDarkOLEDUserScriptSource(dimmer: settings.comicBrightnessDimmer), injectionTime: .atDocumentEnd, forMainFrameOnly: true))
-        }
-        if effectiveComicStrip {
-            ucc.addUserScript(WKUserScript(source: ContentBlockerService.comicStripScriptSource, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         }
         if effectiveAdBlock != .off {
             if let cached = ContentBlockerService.shared.cachedRuleList(mode: effectiveAdBlock) {
@@ -279,14 +275,6 @@ struct WebViewContainer: UIViewRepresentable {
             store.goForwardCommand = { [weak webView] in webView?.goForward() }
             store.navigateCommand = { [weak webView] url in webView?.load(URLRequest(url: url)) }
             store.toggleDarkCSSCommand = { [weak self, weak webView] on in guard let webView else { return }; self?.applyDarkCSS(on: webView, enabled: on) }
-            store.applyComicStripCommand = { [weak webView] on in
-                guard let webView else { return }
-                if on {
-                    webView.evaluateJavaScript(ContentBlockerService.comicStripScriptSource, completionHandler: nil)
-                } else {
-                    webView.evaluateJavaScript("var el=document.getElementById('darkonion-comic-strip'); if(el) el.remove();", completionHandler: nil)
-                }
-            }
             store.applyPageZoomCommand = { [weak webView] zoom in
                 webView?.pageZoom = CGFloat(max(0.85, min(1.50, zoom)))
             }
@@ -350,13 +338,6 @@ struct WebViewContainer: UIViewRepresentable {
                             store.showToast(L10n.t("Не удалось сохранить страницу", "Failed to save page"), symbol: "exclamationmark.triangle", style: .warning)
                         }
                     }
-                }
-            }
-            store.extractImagesForOCRCommand = { [weak webView] callback in
-                let js = "Array.from(document.querySelectorAll('img')).map(i => i.currentSrc || i.src).filter(u => u && u.startsWith('http')).slice(0, 6)"
-                webView?.evaluateJavaScript(js) { raw, _ in
-                    let strs = (raw as? [String]) ?? []
-                    callback(strs.compactMap(URL.init(string:)))
                 }
             }
             store.fetchCookiesForURLCommand = { [weak webView] targetURL, callback in
@@ -461,10 +442,6 @@ struct WebViewContainer: UIViewRepresentable {
                 guard let self, let webView else { return }
                 self.saveImageToFiles(imageURL, from: webView)
             })
-            sheet.addAction(UIAlertAction(title: L10n.t("Перевести текст на фото", "Translate Photo Text"), style: .default) { [weak self, weak webView] _ in
-                guard let self, let webView else { return }
-                self.runOCROnImage(imageURL, from: webView)
-            })
             sheet.addAction(UIAlertAction(title: L10n.t("Открыть в новой вкладке", "Open in New Tab"), style: .default) { [weak self] _ in
                 guard let self else { return }
                 Task { @MainActor in self.parent.store.newTab(scope: self.parent.tab.scope, url: imageURL, makeActive: false) }
@@ -540,30 +517,6 @@ struct WebViewContainer: UIViewRepresentable {
                     } else {
                         await MainActor.run {
                             self.parent.store.showToast(L10n.t("Не удалось скачать фото", "Failed to download photo"), symbol: "exclamationmark.triangle.fill", style: .warning)
-                        }
-                    }
-                }
-            }
-        }
-
-        private func runOCROnImage(_ imageURL: URL, from webView: WKWebView) {
-            fetchRequestHeaders(for: imageURL, from: webView) { [weak self] cookie, referer, ua in
-                guard let self else { return }
-                let useTor = self.parent.tor.phase.isConnected
-                Task {
-                    if let data = await ImageOCRService.downloadImageData(from: imageURL, usingTor: useTor, referer: referer, cookieHeader: cookie, userAgent: ua),
-                       let image = UIImage(data: data) {
-                        let blocks = await ImageOCRService.recognizeBlocks(from: image)
-                        let text = blocks.map(\.text).joined(separator: "\n")
-                        await MainActor.run {
-                            self.parent.store.ocrImage = image
-                            self.parent.store.ocrBlocks = blocks
-                            self.parent.store.ocrExtractedText = text.isEmpty ? L10n.t("Текст на изображении не найден.", "No text found on image.") : text
-                            self.parent.store.showOCRTranslator = true
-                        }
-                    } else {
-                        await MainActor.run {
-                            self.parent.store.showToast(L10n.t("Не удалось загрузить фото", "Failed to load image"), symbol: "exclamationmark.triangle", style: .warning)
                         }
                     }
                 }
@@ -683,7 +636,8 @@ struct WebViewContainer: UIViewRepresentable {
                    let texts = batch["texts"] as? [String],
                    let target = batch["target"] as? String,
                    let wv = message.webView {
-                    let useTor = self.parent.tor.phase.isConnected
+                    let isOnionPage = (wv.url?.host?.lowercased().hasSuffix(".onion") == true)
+                    let useTor = isOnionPage && self.parent.tor.phase.isConnected
                     Task {
                         let translated = await LiveTranslationService.shared.translateBatch(texts, target: target, useTor: useTor)
                         guard let jsonData = try? JSONSerialization.data(withJSONObject: translated, options: []),
@@ -698,12 +652,12 @@ struct WebViewContainer: UIViewRepresentable {
                    let imgURL = URL(string: urlStr),
                    let target = imgReq["target"] as? String,
                    let wv = message.webView {
-                    self.fetchRequestHeaders(for: imgURL, from: wv) { [weak self, weak wv] cookie, referer, ua in
-                        guard let self, let wv else { return }
-                        let useTor = self.parent.tor.phase.isConnected
+                    let inlineDataURL = (imgReq["dataURL"] as? String) ?? ""
+                    let isOnionPage = (wv.url?.host?.lowercased().hasSuffix(".onion") == true)
+                    let useTor = isOnionPage && self.parent.tor.phase.isConnected
+
+                    let processImage: (UIImage) -> Void = { image in
                         Task {
-                            guard let data = await ImageOCRService.downloadImageData(from: imgURL, usingTor: useTor, referer: referer, cookieHeader: cookie, userAgent: ua),
-                                  let image = UIImage(data: data) else { return }
                             let blocks = await ImageOCRService.recognizeBlocks(from: image)
                             guard !blocks.isEmpty else { return }
                             let translated = await LiveTranslationService.shared.translateBatch(blocks.map(\.text), target: target, useTor: useTor)
@@ -730,6 +684,22 @@ struct WebViewContainer: UIViewRepresentable {
                                   let pJson = String(data: pData, encoding: .utf8) else { return }
                             await MainActor.run {
                                 wv.evaluateJavaScript("window.__doApplyImageOverlay && window.__doApplyImageOverlay(\(urlJson)[0], \(pJson));", completionHandler: nil)
+                            }
+                        }
+                    }
+
+                    if let commaIdx = inlineDataURL.firstIndex(of: ","),
+                       inlineDataURL.hasPrefix("data:image/"),
+                       let rawData = Data(base64Encoded: String(inlineDataURL[inlineDataURL.index(after: commaIdx)...])),
+                       let image = UIImage(data: rawData) {
+                        processImage(image)
+                    } else {
+                        self.fetchRequestHeaders(for: imgURL, from: wv) { [weak wv] cookie, referer, ua in
+                            guard wv != nil else { return }
+                            Task {
+                                guard let data = await ImageOCRService.downloadImageData(from: imgURL, usingTor: useTor, referer: referer, cookieHeader: cookie, userAgent: ua),
+                                      let image = UIImage(data: data) else { return }
+                                processImage(image)
                             }
                         }
                     }
@@ -843,9 +813,6 @@ struct WebViewContainer: UIViewRepresentable {
                 let pref = self.parent.settings.preference(for: webView.url?.host)
                 let darkOn = pref.forceDarkCSS ?? self.parent.settings.forceDarkWebsites
                 if darkOn { self.applyDarkCSS(on: webView, enabled: true) }
-                if pref.comicStripMode ?? self.parent.settings.comicStripMode {
-                    webView.evaluateJavaScript(ContentBlockerService.comicStripScriptSource, completionHandler: nil)
-                }
                 if pref.autoTranslateRU {
                     let lang = self.parent.settings.language == .en ? "en" : "ru"
                     webView.evaluateJavaScript(ContentBlockerService.livePageTranslateScriptSource(target: lang), completionHandler: nil)
@@ -926,10 +893,6 @@ struct WebViewContainer: UIViewRepresentable {
                     items.append(UIAction(title: L10n.t("Сохранить в Файлы", "Save to Files"), image: UIImage(systemName: "folder")) { _ in
                         guard let self, let webView else { return }
                         self.saveImageToFiles(imgURL, from: webView)
-                    })
-                    items.append(UIAction(title: L10n.t("Перевести текст на фото", "Translate Photo Text"), image: UIImage(systemName: "text.viewfinder")) { _ in
-                        guard let self, let webView else { return }
-                        self.runOCROnImage(imgURL, from: webView)
                     })
                 }
                 return UIMenu(title: linkURL.host ?? "Ссылка", children: items)

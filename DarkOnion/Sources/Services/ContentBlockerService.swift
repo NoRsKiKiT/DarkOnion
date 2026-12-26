@@ -590,7 +590,7 @@ final class ContentBlockerService {
     })();
     """#
 
-    // Real-Time In-Page Webpage + Image Text Overlay Translator (replaces comic/image text in-place using matched bubble colors!)
+    // Safari-style Fast Webpage + Automatic In-Place Photo Translator (viewport-first + parallel batches + canvas fast-path)
     static func livePageTranslateScriptSource(target: String = "ru") -> String {
         let safeTarget = target == "en" ? "en" : "ru"
         return #"""
@@ -603,7 +603,6 @@ final class ContentBlockerService {
           window.__doTranslateActive = true;
           window.__doOrigTextNodes = [];
           window.__doTranslatedImgs = new Set();
-          window.__doPendingTextBatch = [];
           window.__doTextBatchSeq = 0;
           window.__doBatchMap = {};
 
@@ -611,14 +610,13 @@ final class ContentBlockerService {
             try { window.webkit.messageHandlers.darkOnionStats.postMessage(payload); } catch(e) {}
           }
 
-          // Floating Glass Pill badge to revert back to original anytime
           var pill = document.getElementById('darkonion-translate-pill');
           if (!pill) {
             pill = document.createElement('button');
             pill.id = 'darkonion-translate-pill';
             pill.type = 'button';
             pill.textContent = (targetLang === 'ru' ? 'RU • Оригинал' : 'EN • Original');
-            pill.style.cssText = 'position:fixed;top:14px;right:14px;z-index:2147483640;padding:7px 13px;border-radius:18px;border:0.75px solid rgba(255,255,255,0.28);background:rgba(18,18,22,0.72);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);color:#fff;font:600 12px -apple-system,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,0.35);cursor:pointer;';
+            pill.style.cssText = 'position:fixed;top:14px;right:14px;z-index:2147483640;padding:7px 13px;border-radius:18px;border:0.75px solid rgba(255,255,255,0.28);background:rgba(18,18,22,0.74);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);color:#fff;font:600 12px -apple-system,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,0.35);cursor:pointer;';
             pill.addEventListener('click', function() {
               window.__doRestoreOriginal && window.__doRestoreOriginal();
             });
@@ -635,7 +633,7 @@ final class ContentBlockerService {
           };
 
           window.__doApplyImageOverlay = function(imgUrl, blocks) {
-            if (!blocks || !blocks.length) return;
+            if (!window.__doTranslateActive || !blocks || !blocks.length) return;
             var imgs = document.querySelectorAll('img');
             for (var i = 0; i < imgs.length; i++) {
               var img = imgs[i];
@@ -663,7 +661,7 @@ final class ContentBlockerService {
                 var ty = Math.max(0, (b.y - padY)) * 100;
                 var bw = Math.min(100 - lx, (b.w + padX * 2) * 100);
                 var bh = Math.min(100 - ty, (b.h + padY * 2) * 100);
-                var pxH = Math.max(8.5, Math.min(20, b.h * img.offsetHeight * 0.72));
+                var pxH = Math.max(8.5, Math.min(20, b.h * img.offsetHeight * 0.76));
                 var bgCol = b.bg || '#FFFFFF';
                 var fgCol = b.fg || '#111111';
                 var box = document.createElement('div');
@@ -682,6 +680,7 @@ final class ContentBlockerService {
               try { saved[i].node.nodeValue = saved[i].orig; } catch(e) {}
             }
             window.__doOrigTextNodes = [];
+            window.__doBatchMap = {};
             var layers = document.querySelectorAll('.__do-ocr-layer');
             for (var j = 0; j < layers.length; j++) layers[j].remove();
             var p = document.getElementById('darkonion-translate-pill');
@@ -690,44 +689,80 @@ final class ContentBlockerService {
             notify({ pageTranslateState: false });
           };
 
-          // Collect visible text nodes and send in clean batches
-          var skipTags = { SCRIPT:1, STYLE:1, NOSCRIPT:1, CODE:1, PRE:1, TEXTAREA:1, INPUT:1, SELECT:1 };
+          // Collect text nodes and prioritize visible viewport first (Safari-like instant response!)
+          var skipTags = { SCRIPT:1, STYLE:1, NOSCRIPT:1, CODE:1, PRE:1, TEXTAREA:1, INPUT:1, SELECT:1, SVG:1 };
           var walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT, null);
-          var nodes = [], texts = [], n;
+          var vh = window.innerHeight || 844;
+          var visibleItems = [], offscreenItems = [], n;
           while ((n = walker.nextNode())) {
             var parent = n.parentElement;
             if (!parent || skipTags[parent.tagName] || parent.id === 'darkonion-translate-pill') continue;
             var val = (n.nodeValue || '').trim();
-            if (val.length < 2 || val.length > 500) continue;
-            window.__doOrigTextNodes.push({ node: n, orig: n.nodeValue });
-            nodes.push(n);
-            texts.push(val);
-            if (texts.length >= 25) {
-              var bid = ++window.__doTextBatchSeq;
-              window.__doBatchMap[bid] = nodes;
-              notify({ translatePageBatch: { id: bid, texts: texts, target: targetLang } });
-              nodes = []; texts = [];
+            if (val.length < 2 || val.length > 900) continue;
+            if (targetLang === 'ru') {
+              var cyr = val.match(/[\u0400-\u04FF]/g);
+              var letMatch = val.match(/[A-Za-z\u0400-\u04FF]/g);
+              if (!letMatch || letMatch.length < 2) continue;
+              if (cyr && (cyr.length / letMatch.length) > 0.72) continue;
             }
-            if (window.__doOrigTextNodes.length >= 350) break;
-          }
-          if (texts.length) {
-            var lastId = ++window.__doTextBatchSeq;
-            window.__doBatchMap[lastId] = nodes;
-            notify({ translatePageBatch: { id: lastId, texts: texts, target: targetLang } });
+            var r = parent.getBoundingClientRect ? parent.getBoundingClientRect() : null;
+            var entry = { node: n, text: val };
+            if (r && r.bottom >= -100 && r.top <= vh + 220) {
+              visibleItems.push(entry);
+            } else {
+              offscreenItems.push(entry);
+            }
+            window.__doOrigTextNodes.push({ node: n, orig: n.nodeValue });
+            if (window.__doOrigTextNodes.length >= 520) break;
           }
 
-          // Live Image Translation via IntersectionObserver (translates comic panels & photos automatically as you scroll!)
+          var ordered = visibleItems.concat(offscreenItems);
+          var chunkSize = 35;
+          for (var s = 0; s < ordered.length; s += chunkSize) {
+            var slice = ordered.slice(s, s + chunkSize);
+            var bNodes = [], bTexts = [];
+            for (var t = 0; t < slice.length; t++) {
+              bNodes.push(slice[t].node);
+              bTexts.push(slice[t].text);
+            }
+            var bid = ++window.__doTextBatchSeq;
+            window.__doBatchMap[bid] = bNodes;
+            notify({ translatePageBatch: { id: bid, texts: bTexts, target: targetLang } });
+          }
+
+          // Automatic in-place photo/comic text translation (tries fast zero-network canvas snapshot first)
+          function tryCanvasDataURL(img) {
+            try {
+              if (!img.complete || img.naturalWidth < 160 || img.naturalHeight < 120) return null;
+              var maxW = 1280;
+              var scale = Math.min(1, maxW / img.naturalWidth);
+              var cw = Math.max(1, Math.round(img.naturalWidth * scale));
+              var ch = Math.max(1, Math.round(img.naturalHeight * scale));
+              var c = document.createElement('canvas');
+              c.width = cw; c.height = ch;
+              var ctx = c.getContext('2d');
+              if (!ctx) return null;
+              ctx.drawImage(img, 0, 0, cw, ch);
+              var dataUrl = c.toDataURL('image/jpeg', 0.78);
+              if (dataUrl && dataUrl.length < 680000) return dataUrl;
+            } catch(e) {}
+            return null;
+          }
+
           function queueImage(img) {
             try {
+              if (!window.__doTranslateActive) return;
               var u = img.currentSrc || img.src || '';
               if (!u || !/^https?:\/\//i.test(u)) return;
               if (window.__doTranslatedImgs.has(u)) return;
               var r = img.getBoundingClientRect();
-              if (r.width < 150 || r.height < 110) return;
+              if (r.width < 160 || r.height < 120) return;
               window.__doTranslatedImgs.add(u);
-              notify({ translateImageURL: { url: u, target: targetLang } });
+              var b64 = tryCanvasDataURL(img);
+              notify({ translateImageURL: { url: u, target: targetLang, dataURL: b64 || '' } });
             } catch(e) {}
           }
+
           var allImgs = document.querySelectorAll('img');
           if (window.IntersectionObserver) {
             var io = new IntersectionObserver(function(entries) {
@@ -737,11 +772,11 @@ final class ContentBlockerService {
                   io.unobserve(entries[k].target);
                 }
               }
-            }, { rootMargin: '250px' });
+            }, { rootMargin: '600px' });
             window.__doImgObserver = io;
-            for (var m = 0; m < allImgs.length && m < 40; m++) io.observe(allImgs[m]);
+            for (var m = 0; m < allImgs.length && m < 80; m++) io.observe(allImgs[m]);
           } else {
-            for (var m = 0; m < allImgs.length && m < 6; m++) queueImage(allImgs[m]);
+            for (var m = 0; m < allImgs.length && m < 10; m++) queueImage(allImgs[m]);
           }
           notify({ pageTranslateState: true });
           return 'started';
@@ -861,30 +896,6 @@ final class ContentBlockerService {
       document.addEventListener('contextmenu', track, { capture: true, passive: true });
     })();
     """#
-
-    static let comicStripScriptSource: String = """
-    (function() {
-      if (document.getElementById('darkonion-comic-strip')) return;
-      var style = document.createElement('style');
-      style.id = 'darkonion-comic-strip';
-      style.textContent = `
-        img, picture, figure {
-          display: block !important;
-          margin: 0 auto !important;
-          padding: 0 !important;
-          max-width: 100vw !important;
-          line-height: 0 !important;
-        }
-        figure, .page, .page-break, [class*="page-container"], [class*="chapter-img"], [class*="reader-image"] {
-          margin: 0 !important;
-          padding: 0 !important;
-          gap: 0 !important;
-          border: none !important;
-        }
-      `;
-      (document.head || document.documentElement).appendChild(style);
-    })();
-    """
 
     static func forceDarkOLEDUserScriptSource(dimmer: Double) -> String {
         let clampedDim = max(0.0, min(0.75, dimmer))

@@ -2,9 +2,6 @@ import SwiftUI
 import UIKit
 import PhotosUI
 import QuickLook
-#if canImport(Translation)
-import Translation
-#endif
 
 // MARK: - Swipe-Down Instant Tab & History Search (Safari-style)
 
@@ -131,14 +128,10 @@ struct PerSiteSettingsSheet: View {
                     }.listRowBackground(rowBg)
                 }
 
-                Section(L10n.t("Отображение и комиксы", "Display & Comics")) {
+                Section(L10n.t("Отображение", "Display")) {
                     Toggle(L10n.t("Тёмный OLED CSS", "Force Dark OLED CSS"), isOn: Binding(
                         get: { pref.forceDarkCSS ?? settings.forceDarkWebsites },
                         set: { pref.forceDarkCSS = $0 }
-                    )).listRowBackground(rowBg)
-                    Toggle(L10n.t("Лента комиксов без отступов", "Seamless Comic Strip"), isOn: Binding(
-                        get: { pref.comicStripMode ?? settings.comicStripMode },
-                        set: { pref.comicStripMode = $0 }
                     )).listRowBackground(rowBg)
                     Toggle(L10n.t("Блокировать автовоспроизведение видео", "Block Video Autoplay"), isOn: Binding(
                         get: { pref.blockAutoplay ?? settings.blockAutoplay },
@@ -217,7 +210,6 @@ struct PerSiteSettingsSheet: View {
                     Button(L10n.t("Сохранить", "Save")) {
                         pref.host = host
                         settings.setPreference(pref)
-                        store.applyComicStripCommand?(pref.comicStripMode ?? settings.comicStripMode)
                         store.applyPageZoomCommand?(pref.pageZoom ?? settings.defaultPageZoom)
                         store.reloadCommand?()
                         dismiss()
@@ -311,285 +303,6 @@ struct OfflineArchiveView: View {
 }
 
 private struct URLItem: Identifiable { let id = UUID(); let url: URL }
-
-// MARK: - On-Photo Live Text Translator Sheet (Apple Vision Bounding Boxes + Native Translation)
-
-struct OCRTranslatorSheet: View {
-    @ObservedObject var store: BrowserStore
-    @ObservedObject var settings: AppSettings
-    @Environment(\.dismiss) private var dismiss
-    @State private var showTranslationUI = false
-    @State private var showTranslatedOverlay = true
-    @State private var isTranslating = false
-    @State private var statusNote: String?
-    @State private var showTextDrawer = false
-    @State private var translationTask: Task<Void, Never>?
-
-    private var targetLanguageID: String {
-        settings.language == .en ? "en" : "ru"
-    }
-
-    private var hasBlocks: Bool {
-        !store.ocrBlocks.isEmpty
-    }
-
-    private var hasAnyTranslation: Bool {
-        store.ocrBlocks.contains(where: { ($0.translatedText?.isEmpty == false) })
-    }
-
-    private var combinedOutputText: String {
-        if showTranslatedOverlay && hasAnyTranslation {
-            return store.ocrBlocks.map(\.displayText).joined(separator: "\n")
-        }
-        return store.ocrExtractedText
-    }
-
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 12) {
-                if let image = store.ocrImage {
-                    HStack(spacing: 10) {
-                        Picker("", selection: $showTranslatedOverlay) {
-                            Text(L10n.t("Перевод", "Translated")).tag(true)
-                            Text(L10n.t("Оригинал", "Original")).tag(false)
-                        }
-                        .pickerStyle(.segmented)
-                        .disabled(!hasBlocks)
-
-                        if isTranslating {
-                            ProgressView()
-                                .controlSize(.small)
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-
-                    GeometryReader { geo in
-                        let fit = Self.aspectFitRect(for: image.size, in: geo.size)
-                        ZStack(alignment: .topLeading) {
-                            Image(uiImage: image)
-                                .resizable()
-                                .aspectRatio(contentMode: .fit)
-                                .frame(width: fit.width, height: fit.height)
-                                .position(x: geo.size.width / 2, y: geo.size.height / 2)
-
-                            if showTranslatedOverlay && hasBlocks {
-                                ForEach(store.ocrBlocks) { block in
-                                    ocrOverlayBadge(for: block, fit: fit)
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                    .background(Color.black.opacity(settings.themeMode == .light ? 0.06 : 0.45))
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .padding(.horizontal, 12)
-
-                    if let statusNote {
-                        Text(statusNote)
-                            .font(ThemePalette.uiFont(11.5))
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 16)
-                    } else if !hasBlocks {
-                        Text(L10n.t("Текст на изображении не найден.", "No text found on image."))
-                            .font(ThemePalette.uiFont(12.5))
-                            .foregroundStyle(.secondary)
-                    }
-
-                    if showTextDrawer {
-                        TextEditor(text: .constant(combinedOutputText))
-                            .font(.system(size: 13.5))
-                            .scrollContentBackground(.hidden)
-                            .frame(height: 110)
-                            .padding(8)
-                            .background(RoundedRectangle(cornerRadius: 12).fill(ThemePalette.surface(mode: settings.themeMode)))
-                            .padding(.horizontal, 16)
-                    }
-                } else {
-                    TextEditor(text: $store.ocrExtractedText)
-                        .font(.system(size: 15))
-                        .scrollContentBackground(.hidden)
-                        .padding(12)
-                        .background(RoundedRectangle(cornerRadius: 14).fill(ThemePalette.surface(mode: settings.themeMode)))
-                        .foregroundStyle(ThemePalette.primaryText(highContrast: true))
-                        .padding(16)
-                    Spacer()
-                }
-
-                // Bottom Actions
-                HStack(spacing: 10) {
-                    Button {
-                        UIPasteboard.general.string = combinedOutputText
-                        store.showToast(L10n.t("Текст скопирован", "Copied"), symbol: "doc.on.doc", style: .success)
-                    } label: {
-                        Label(L10n.t("Копировать", "Copy"), systemImage: "doc.on.doc")
-                            .font(ThemePalette.uiFont(13.5, weight: .medium))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 11)
-                            .background(RoundedRectangle(cornerRadius: 12).fill(ThemePalette.surface(mode: settings.themeMode)))
-                    }
-                    .foregroundStyle(ThemePalette.primaryText(highContrast: true))
-
-                    if store.ocrImage != nil && hasBlocks {
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.22)) { showTextDrawer.toggle() }
-                        } label: {
-                            Image(systemName: showTextDrawer ? "text.bubble.fill" : "text.bubble")
-                                .font(.system(size: 16, weight: .medium))
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 11)
-                                .background(RoundedRectangle(cornerRadius: 12).fill(ThemePalette.surface(mode: settings.themeMode)))
-                        }
-                        .foregroundStyle(ThemePalette.primaryText(highContrast: true))
-                    }
-
-                    Button {
-                        if store.ocrImage != nil && hasBlocks {
-                            showTranslatedOverlay = true
-                            startSafeTranslation(forceFallbackOnError: true)
-                        } else {
-                            showTranslationUI = true
-                        }
-                    } label: {
-                        Label(L10n.t("Перевести", "Translate"), systemImage: "translate")
-                            .font(ThemePalette.uiFont(13.5, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 11)
-                            .background(RoundedRectangle(cornerRadius: 12).fill(settings.accentPalette.color))
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 12)
-            }
-            .background(ThemePalette.background(mode: settings.themeMode).ignoresSafeArea())
-            .navigationTitle(L10n.t("Перевод на фото", "Photo Translation"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    if #available(iOS 17.4, *), !store.ocrExtractedText.isEmpty {
-                        Button("iOS") { showTranslationUI = true }
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(L10n.t("Готово", "Done")) { dismiss() }
-                        .fontWeight(.semibold)
-                }
-            }
-            .modifier(TranslationPresentationModifier(isPresented: $showTranslationUI, text: store.ocrExtractedText))
-        }
-        .preferredColorScheme(ThemePalette.colorScheme)
-        .onAppear {
-            if store.ocrImage != nil && hasBlocks && !hasAnyTranslation {
-                startSafeTranslation(forceFallbackOnError: false)
-            }
-        }
-        .onDisappear {
-            translationTask?.cancel()
-            translationTask = nil
-        }
-    }
-
-    private func startSafeTranslation(forceFallbackOnError: Bool) {
-        translationTask?.cancel()
-        let snapshot = store.ocrBlocks
-        guard !snapshot.isEmpty else { return }
-        let target = targetLanguageID
-        let useTor = TorManager.shared.phase.isConnected
-        isTranslating = true
-        statusNote = L10n.t("Перевод текста прямо на фото…", "Translating directly on photo…")
-
-        translationTask = Task {
-            let texts = snapshot.map(\.text)
-            let translated = await LiveTranslationService.shared.translateBatch(texts, target: target, useTor: useTor)
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                var changed = false
-                var updated = store.ocrBlocks
-                for idx in 0..<min(updated.count, translated.count) {
-                    let result = translated[idx].trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !result.isEmpty && result != updated[idx].text {
-                        updated[idx].translatedText = result
-                        changed = true
-                    }
-                }
-                store.ocrBlocks = updated
-                isTranslating = false
-                if changed {
-                    statusNote = nil
-                } else {
-                    statusNote = L10n.t("Нет сети для онлайн-перевода — нажмите «iOS» сверху", "Offline — tap 'iOS' button above to translate")
-                    if forceFallbackOnError {
-                        showTranslationUI = true
-                    }
-                }
-            }
-        }
-    }
-
-    private func ocrOverlayBadge(for block: OCRTextBlock, fit: CGRect) -> some View {
-        let b: CGRect = block.boundingBox
-        let padX: CGFloat = max(4, b.width * fit.width * 0.09)
-        let padY: CGFloat = max(2, b.height * fit.height * 0.14)
-        let boxW: CGFloat = max(24, b.width * fit.width + padX * 2)
-        let boxH: CGFloat = max(14, b.height * fit.height + padY * 2)
-        let cx: CGFloat = fit.minX + b.midX * fit.width
-        let cy: CGFloat = fit.minY + (1.0 - b.midY) * fit.height
-        let isTranslated: Bool = !(block.translatedText ?? "").isEmpty
-        let fontSize: CGFloat = max(8.5, min(20, b.height * fit.height * 0.78))
-        let fillColor: Color = isTranslated ? Color(hex: block.bgHex) : Color(hex: "0A84FF").opacity(0.28)
-        let textColor: Color = isTranslated ? Color(hex: block.fgHex) : Color.white
-        let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
-
-        return Text(block.displayText)
-            .font(.system(size: fontSize, weight: .bold))
-            .foregroundStyle(textColor)
-            .multilineTextAlignment(.center)
-            .lineLimit(4)
-            .minimumScaleFactor(0.38)
-            .padding(.horizontal, 2)
-            .padding(.vertical, 1)
-            .frame(width: boxW, height: boxH)
-            .background(shape.fill(fillColor))
-            .shadow(color: isTranslated ? fillColor.opacity(0.95) : .clear, radius: 1.5)
-            .overlay(
-                shape.strokeBorder(
-                    isTranslated ? Color.clear : Color(hex: "0A84FF").opacity(0.7),
-                    lineWidth: 0.75
-                )
-            )
-            .position(x: cx, y: cy)
-            .animation(.easeInOut(duration: 0.22), value: block.translatedText)
-    }
-
-    private static func aspectFitRect(for imageSize: CGSize, in containerSize: CGSize) -> CGRect {
-        guard imageSize.width > 0, imageSize.height > 0, containerSize.width > 0, containerSize.height > 0 else {
-            return CGRect(origin: .zero, size: containerSize)
-        }
-        let scale = min(containerSize.width / imageSize.width, containerSize.height / imageSize.height)
-        let w = imageSize.width * scale
-        let h = imageSize.height * scale
-        return CGRect(x: (containerSize.width - w) / 2, y: (containerSize.height - h) / 2, width: w, height: h)
-    }
-}
-
-private struct TranslationPresentationModifier: ViewModifier {
-    @Binding var isPresented: Bool
-    let text: String
-
-    func body(content: Content) -> some View {
-        #if canImport(Translation)
-        if #available(iOS 17.4, *) {
-            content.translationPresentation(isPresented: $isPresented, text: text)
-        } else {
-            content
-        }
-        #else
-        content
-        #endif
-    }
-}
 
 // MARK: - Single Selected Video Quality & Destination Picker Sheet
 

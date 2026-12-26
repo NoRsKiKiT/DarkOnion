@@ -352,34 +352,13 @@ struct PageMenuSheet: View {
                         dismiss()
                         store.showPerSiteSheet = true
                     }
-                    safariRow(L10n.t("Перевести текст на фото", "Translate Photo Text"), "text.viewfinder") {
+                    safariRow(store.isPageTranslated
+                              ? L10n.t("Показать оригинал", "Show Original")
+                              : L10n.t("Перевести на русский", "Translate Page"),
+                              "translate") {
                         dismiss()
-                        store.extractImagesForOCRCommand? { urls in
-                            guard let first = urls.first else {
-                                store.ocrImage = nil
-                                store.ocrBlocks = []
-                                store.ocrExtractedText = L10n.t("Фото на странице не найдены.", "No images found on page.")
-                                store.showOCRTranslator = true
-                                return
-                            }
-                            Task {
-                                if let data = await ImageOCRService.downloadImageData(from: first, usingTor: tor.phase.isConnected),
-                                   let img = UIImage(data: data) {
-                                    let blocks = await ImageOCRService.recognizeBlocks(from: img)
-                                    let txt = blocks.map(\.text).joined(separator: "\n")
-                                    await MainActor.run {
-                                        store.ocrImage = img
-                                        store.ocrBlocks = blocks
-                                        store.ocrExtractedText = txt.isEmpty ? L10n.t("Текст на изображении не найден.", "No text found on image.") : txt
-                                        store.showOCRTranslator = true
-                                    }
-                                } else {
-                                    await MainActor.run {
-                                        store.showToast(L10n.t("Не удалось загрузить фото", "Failed to load image"), symbol: "exclamationmark.triangle", style: .warning)
-                                    }
-                                }
-                            }
-                        }
+                        let lang = settings.language == .en ? "en" : "ru"
+                        store.translatePageCommand?(lang)
                     }
                     safariRow(L10n.t("Сохранить оффлайн", "Save Offline"), "arrow.down.doc") {
                         dismiss()

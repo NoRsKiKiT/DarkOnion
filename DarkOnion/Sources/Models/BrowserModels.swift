@@ -386,7 +386,6 @@ struct SitePreference: Codable, Hashable {
     var antiRedirectEnabled: Bool = true
     var pageZoom: Double? = nil
     var autoReaderMode: Bool = false
-    var comicStripMode: Bool? = nil
     var autoTranslateRU: Bool = false
     var blockAutoplay: Bool? = nil
     var cameraPermission: SitePermissionPolicy = .ask
@@ -405,7 +404,6 @@ struct SitePreference: Codable, Hashable {
         antiRedirectEnabled: Bool = true,
         pageZoom: Double? = nil,
         autoReaderMode: Bool = false,
-        comicStripMode: Bool? = nil,
         autoTranslateRU: Bool = false,
         blockAutoplay: Bool? = nil,
         cameraPermission: SitePermissionPolicy = .ask,
@@ -423,7 +421,6 @@ struct SitePreference: Codable, Hashable {
         self.antiRedirectEnabled = antiRedirectEnabled
         self.pageZoom = pageZoom
         self.autoReaderMode = autoReaderMode
-        self.comicStripMode = comicStripMode
         self.autoTranslateRU = autoTranslateRU
         self.blockAutoplay = blockAutoplay
         self.cameraPermission = cameraPermission
@@ -444,7 +441,6 @@ struct SitePreference: Codable, Hashable {
         antiRedirectEnabled = try c.decodeIfPresent(Bool.self, forKey: .antiRedirectEnabled) ?? true
         pageZoom = try c.decodeIfPresent(Double.self, forKey: .pageZoom)
         autoReaderMode = try c.decodeIfPresent(Bool.self, forKey: .autoReaderMode) ?? false
-        comicStripMode = try c.decodeIfPresent(Bool.self, forKey: .comicStripMode)
         autoTranslateRU = try c.decodeIfPresent(Bool.self, forKey: .autoTranslateRU) ?? false
         blockAutoplay = try c.decodeIfPresent(Bool.self, forKey: .blockAutoplay)
         cameraPermission = try c.decodeIfPresent(SitePermissionPolicy.self, forKey: .cameraPermission) ?? .ask

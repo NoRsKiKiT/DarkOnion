@@ -52,10 +52,6 @@ final class BrowserStore: ObservableObject {
     @Published var showReaderMode: Bool = false
     @Published var readerTitle: String = ""
     @Published var readerBlocks: [String] = []
-    @Published var showOCRTranslator: Bool = false
-    @Published var ocrExtractedText: String = ""
-    @Published var ocrImage: UIImage?
-    @Published var ocrBlocks: [OCRTextBlock] = []
     @Published var showOfflineArchive: Bool = false
     @Published var showVideoDownloader: Bool = false
     @Published var showQRScanner: Bool = false
@@ -85,7 +81,6 @@ final class BrowserStore: ObservableObject {
     var findCommand: ((String, Bool) -> Void)?
     var extractReaderCommand: ((@escaping (String, [String]) -> Void) -> Void)?
     var saveOfflineArchiveCommand: (() -> Void)?
-    var extractImagesForOCRCommand: ((@escaping ([URL]) -> Void) -> Void)?
     var fetchCookiesForURLCommand: ((URL, @escaping (String?, String?, String?) -> Void) -> Void)?
     var videoSeekCommand: ((Double) -> Void)?
     var videoSpeedCommand: ((Double) -> Void)?
@@ -98,7 +93,6 @@ final class BrowserStore: ObservableObject {
     var translatePageCommand: ((String) -> Void)?
     var clearSiteDataCommand: ((String) -> Void)?
     var toggleDarkCSSCommand: ((Bool) -> Void)?
-    var applyComicStripCommand: ((Bool) -> Void)?
     var applyPageZoomCommand: ((Double) -> Void)?
     var clearFindCommand: (() -> Void)?
     var rescanVideosCommand: (() -> Void)?

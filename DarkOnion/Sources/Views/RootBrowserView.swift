@@ -173,7 +173,6 @@ struct RootBrowserView: View {
         }
         .sheet(isPresented: $store.showSiteSecurity) { SiteSecuritySheet(store: store, tor: tor) }
         .sheet(isPresented: $store.showReaderMode) { ReaderModeView(title: store.readerTitle, blocks: store.readerBlocks) }
-        .sheet(isPresented: $store.showOCRTranslator) { OCRTranslatorSheet(store: store, settings: settings) }
         .sheet(isPresented: $store.showOfflineArchive) { OfflineArchiveView(store: store, settings: settings) }
         .sheet(isPresented: $store.showVideoDownloader) { VideoDownloaderSheet(store: store, tor: tor, settings: settings) }
         .sheet(isPresented: $store.showQRScanner) {
@@ -387,215 +386,178 @@ struct RootBrowserView: View {
         let divColor: Color = isLight ? Color.black.opacity(0.09) : Color.white.opacity(0.14)
         let hasWebPage = store.activeTab?.url != nil
         let statusColor: Color = tor.phase.isConnected ? ThemePalette.online : (tor.phase.isConnecting ? ThemePalette.warning : (tor.phase.isErrorColor ? ThemePalette.danger : subFg))
-        let maxMenuH = max(320, metrics.height - metrics.bottomBarCapsuleHeight - metrics.bottomBarPaddingBottom - 96)
+        let maxMenuH = max(260, metrics.height - metrics.bottomBarCapsuleHeight - metrics.bottomBarPaddingBottom - 110)
         let menuShape = RoundedRectangle(cornerRadius: 24, style: .continuous)
 
-        return ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 0) {
-                // Section 1: Tor Network
+        let menuContent = VStack(alignment: .leading, spacing: 0) {
+            // Section 1: Tor Network
+            shieldMenuRow(
+                symbol: "power",
+                title: tor.phase.isConnected
+                    ? L10n.t("Выключить Tor", "Disconnect Tor")
+                    : (tor.phase.isConnecting ? L10n.t("Остановить Tor…", "Cancel Tor…") : L10n.t("Включить Tor", "Connect Tor")),
+                trailingDot: statusColor,
+                fg: fg
+            ) {
+                closeShieldMenu()
+                tor.toggleConnection()
+            }
+            shieldMenuRow(
+                symbol: "shield.lefthalf.filled",
+                title: L10n.t("Tor и мосты…", "Tor & Bridges…"),
+                fg: fg
+            ) {
+                closeShieldMenu()
+                store.showTorSheet = true
+            }
+            if tor.phase.isConnected {
                 shieldMenuRow(
-                    symbol: "power",
-                    title: tor.phase.isConnected
-                        ? L10n.t("Выключить Tor", "Disconnect Tor")
-                        : (tor.phase.isConnecting ? L10n.t("Остановить Tor…", "Cancel Tor…") : L10n.t("Включить Tor", "Connect Tor")),
-                    trailingDot: statusColor,
+                    symbol: "arrow.triangle.2.circlepath",
+                    title: L10n.t("Новая цепочка (IP)", "New Circuit (IP)"),
                     fg: fg
                 ) {
                     closeShieldMenu()
-                    tor.toggleConnection()
-                }
-                shieldMenuRow(
-                    symbol: "shield.lefthalf.filled",
-                    title: L10n.t("Tor и мосты…", "Tor & Bridges…"),
-                    fg: fg
-                ) {
-                    closeShieldMenu()
-                    store.showTorSheet = true
-                }
-                if tor.phase.isConnected {
-                    shieldMenuRow(
-                        symbol: "arrow.triangle.2.circlepath",
-                        title: L10n.t("Новая цепочка (IP)", "New Circuit (IP)"),
-                        fg: fg
-                    ) {
-                        closeShieldMenu()
-                        tor.requestNewCircuit()
-                    }
-                }
-
-                // Section 2: Page Tools (Translate + Photos + Offline Save + Find + Reader)
-                if hasWebPage {
-                    Divider().background(divColor).padding(.horizontal, 14).padding(.vertical, 3)
-
-                    shieldMenuRow(
-                        symbol: "translate",
-                        title: store.isPageTranslated
-                            ? L10n.t("Показать оригинал", "Show Original")
-                            : L10n.t("Перевести сайт и фото", "Translate Site & Photos"),
-                        trailingDot: store.isPageTranslated ? ThemePalette.online : nil,
-                        fg: fg
-                    ) {
-                        closeShieldMenu()
-                        let lang = settings.language == .en ? "en" : "ru"
-                        store.translatePageCommand?(lang)
-                    }
-                    shieldMenuRow(
-                        symbol: "text.viewfinder",
-                        title: L10n.t("Перевести текст на фото", "Translate Photo Text"),
-                        fg: fg
-                    ) {
-                        closeShieldMenu()
-                        store.extractImagesForOCRCommand? { urls in
-                            guard let first = urls.first else {
-                                Task { @MainActor in
-                                    store.showToast(L10n.t("Картинки не найдены", "No images found"), symbol: "photo", style: .info)
-                                }
-                                return
-                            }
-                            Task {
-                                if let data = await ImageOCRService.downloadImageData(from: first, usingTor: tor.phase.isConnected),
-                                   let img = UIImage(data: data) {
-                                    let blocks = await ImageOCRService.recognizeBlocks(from: img)
-                                    await MainActor.run {
-                                        store.ocrImage = img
-                                        store.ocrBlocks = blocks
-                                        store.ocrExtractedText = blocks.map(\.text).joined(separator: "\n")
-                                        store.showOCRTranslator = true
-                                    }
-                                } else {
-                                    await MainActor.run {
-                                        store.showToast(L10n.t("Не удалось загрузить фото", "Failed to load image"), symbol: "exclamationmark.triangle", style: .warning)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    shieldMenuRow(
-                        symbol: store.isCurrentPageInReadingList ? "bookmark.fill" : "bookmark",
-                        title: store.isCurrentPageInReadingList
-                            ? L10n.t("Убрать из «Дочитать»", "Remove from Read Later")
-                            : L10n.t("Дочитать позже", "Read Later"),
-                        trailingDot: store.isCurrentPageInReadingList ? settings.accentPalette.color : nil,
-                        fg: fg
-                    ) {
-                        closeShieldMenu()
-                        store.toggleCurrentPageInReadingList()
-                    }
-                    shieldMenuRow(
-                        symbol: "arrow.down.doc",
-                        title: L10n.t("Скачать сайт оффлайн", "Save Site Offline"),
-                        fg: fg
-                    ) {
-                        closeShieldMenu()
-                        store.saveOfflineArchiveCommand?()
-                    }
-                    shieldMenuRow(
-                        symbol: "magnifyingglass",
-                        title: L10n.t("Найти на странице", "Find on Page"),
-                        fg: fg
-                    ) {
-                        closeShieldMenu()
-                        withAnimation(Motion.snappy()) { store.showFindInPage = true }
-                    }
-                    shieldMenuRow(
-                        symbol: "doc.plaintext",
-                        title: L10n.t("Режим чтения", "Reader Mode"),
-                        fg: fg
-                    ) {
-                        closeShieldMenu()
-                        store.extractReaderCommand? { title, blocks in
-                            Task { @MainActor in
-                                store.readerTitle = title
-                                store.readerBlocks = blocks
-                                store.showReaderMode = true
-                            }
-                        }
-                    }
-                }
-
-                // Section 3: Compact Live Toggles
-                Divider().background(divColor).padding(.horizontal, 14).padding(.vertical, 3)
-
-                shieldMenuRow(
-                    symbol: settings.adBlockMode == .off ? "hand.raised.slash" : "hand.raised.fill",
-                    title: "AdBlock Premium",
-                    trailingToggleOn: settings.adBlockMode != .off,
-                    fg: fg
-                ) {
-                    settings.adBlockMode = (settings.adBlockMode == .off) ? .premium : .off
-                    closeShieldMenu()
-                    store.reloadCommand?()
-                    store.showToast(
-                        settings.adBlockMode == .off ? L10n.t("AdBlock выключен", "AdBlock off") : L10n.t("AdBlock включён", "AdBlock on"),
-                        symbol: "hand.raised.fill", style: .info
-                    )
-                }
-                shieldMenuRow(
-                    symbol: settings.cookieBannerMode == .off ? "eye" : "eye.slash",
-                    title: L10n.t("Скрытие cookie-окон", "Hide Cookie Popups"),
-                    trailingToggleOn: settings.cookieBannerMode != .off,
-                    fg: fg
-                ) {
-                    settings.cookieBannerMode = (settings.cookieBannerMode == .off) ? .strict : .off
-                    closeShieldMenu()
-                    store.reloadCommand?()
-                }
-                shieldMenuRow(
-                    symbol: settings.comicStripMode ? "rectangle.split.1x2.fill" : "rectangle.split.1x2",
-                    title: L10n.t("Лента комиксов", "Comic Strip Mode"),
-                    trailingToggleOn: settings.comicStripMode,
-                    fg: fg
-                ) {
-                    settings.comicStripMode.toggle()
-                    store.applyComicStripCommand?(settings.comicStripMode)
-                    closeShieldMenu()
-                }
-                shieldMenuRow(
-                    symbol: settings.forceDarkWebsites ? "moon.fill" : "moon",
-                    title: L10n.t("Тёмный OLED CSS", "Force Dark OLED"),
-                    trailingToggleOn: settings.forceDarkWebsites,
-                    fg: fg
-                ) {
-                    settings.forceDarkWebsites.toggle()
-                    store.toggleDarkCSSCommand?(settings.forceDarkWebsites)
-                    closeShieldMenu()
-                }
-
-                // Section 4: Settings & Security
-                Divider().background(divColor).padding(.horizontal, 14).padding(.vertical, 3)
-
-                if hasWebPage {
-                    shieldMenuRow(
-                        symbol: "slider.horizontal.3",
-                        title: L10n.t("Настройки сайта…", "Website Settings…"),
-                        fg: fg
-                    ) {
-                        closeShieldMenu()
-                        store.showPerSiteSheet = true
-                    }
-                    shieldMenuRow(
-                        symbol: "lock.shield",
-                        title: L10n.t("Безопасность сайта…", "Site Security…"),
-                        fg: fg
-                    ) {
-                        closeShieldMenu()
-                        store.showSiteSecurity = true
-                    }
-                }
-                shieldMenuRow(
-                    symbol: "gearshape",
-                    title: L10n.t("Все настройки…", "All Settings…"),
-                    fg: fg
-                ) {
-                    closeShieldMenu()
-                    store.showSettings = true
+                    tor.requestNewCircuit()
                 }
             }
-            .padding(.vertical, 8)
+
+            // Section 2: Page Tools (Safari-style Translate + Read Later + Offline + Find + Reader)
+            if hasWebPage {
+                Divider().background(divColor).padding(.horizontal, 14).padding(.vertical, 3)
+
+                shieldMenuRow(
+                    symbol: "translate",
+                    title: store.isPageTranslated
+                        ? L10n.t("Показать оригинал", "Show Original")
+                        : L10n.t("Перевести на русский", "Translate Page"),
+                    trailingDot: store.isPageTranslated ? ThemePalette.online : nil,
+                    fg: fg
+                ) {
+                    closeShieldMenu()
+                    let lang = settings.language == .en ? "en" : "ru"
+                    store.translatePageCommand?(lang)
+                }
+                shieldMenuRow(
+                    symbol: store.isCurrentPageInReadingList ? "bookmark.fill" : "bookmark",
+                    title: store.isCurrentPageInReadingList
+                        ? L10n.t("Убрать из «Дочитать»", "Remove from Read Later")
+                        : L10n.t("Дочитать позже", "Read Later"),
+                    trailingDot: store.isCurrentPageInReadingList ? settings.accentPalette.color : nil,
+                    fg: fg
+                ) {
+                    closeShieldMenu()
+                    store.toggleCurrentPageInReadingList()
+                }
+                shieldMenuRow(
+                    symbol: "arrow.down.doc",
+                    title: L10n.t("Скачать сайт оффлайн", "Save Site Offline"),
+                    fg: fg
+                ) {
+                    closeShieldMenu()
+                    store.saveOfflineArchiveCommand?()
+                }
+                shieldMenuRow(
+                    symbol: "magnifyingglass",
+                    title: L10n.t("Найти на странице", "Find on Page"),
+                    fg: fg
+                ) {
+                    closeShieldMenu()
+                    withAnimation(Motion.snappy()) { store.showFindInPage = true }
+                }
+                shieldMenuRow(
+                    symbol: "doc.plaintext",
+                    title: L10n.t("Режим чтения", "Reader Mode"),
+                    fg: fg
+                ) {
+                    closeShieldMenu()
+                    store.extractReaderCommand? { title, blocks in
+                        Task { @MainActor in
+                            store.readerTitle = title
+                            store.readerBlocks = blocks
+                            store.showReaderMode = true
+                        }
+                    }
+                }
+            }
+
+            // Section 3: Compact Live Toggles
+            Divider().background(divColor).padding(.horizontal, 14).padding(.vertical, 3)
+
+            shieldMenuRow(
+                symbol: settings.adBlockMode == .off ? "hand.raised.slash" : "hand.raised.fill",
+                title: "AdBlock Premium",
+                trailingToggleOn: settings.adBlockMode != .off,
+                fg: fg
+            ) {
+                settings.adBlockMode = (settings.adBlockMode == .off) ? .premium : .off
+                closeShieldMenu()
+                store.reloadCommand?()
+                store.showToast(
+                    settings.adBlockMode == .off ? L10n.t("AdBlock выключен", "AdBlock off") : L10n.t("AdBlock включён", "AdBlock on"),
+                    symbol: "hand.raised.fill", style: .info
+                )
+            }
+            shieldMenuRow(
+                symbol: settings.cookieBannerMode == .off ? "eye" : "eye.slash",
+                title: L10n.t("Скрытие cookie-окон", "Hide Cookie Popups"),
+                trailingToggleOn: settings.cookieBannerMode != .off,
+                fg: fg
+            ) {
+                settings.cookieBannerMode = (settings.cookieBannerMode == .off) ? .strict : .off
+                closeShieldMenu()
+                store.reloadCommand?()
+            }
+            shieldMenuRow(
+                symbol: settings.forceDarkWebsites ? "moon.fill" : "moon",
+                title: L10n.t("Тёмный OLED CSS", "Force Dark OLED"),
+                trailingToggleOn: settings.forceDarkWebsites,
+                fg: fg
+            ) {
+                settings.forceDarkWebsites.toggle()
+                store.toggleDarkCSSCommand?(settings.forceDarkWebsites)
+                closeShieldMenu()
+            }
+
+            // Section 4: Settings & Security
+            Divider().background(divColor).padding(.horizontal, 14).padding(.vertical, 3)
+
+            if hasWebPage {
+                shieldMenuRow(
+                    symbol: "slider.horizontal.3",
+                    title: L10n.t("Настройки сайта…", "Website Settings…"),
+                    fg: fg
+                ) {
+                    closeShieldMenu()
+                    store.showPerSiteSheet = true
+                }
+                shieldMenuRow(
+                    symbol: "lock.shield",
+                    title: L10n.t("Безопасность сайта…", "Site Security…"),
+                    fg: fg
+                ) {
+                    closeShieldMenu()
+                    store.showSiteSecurity = true
+                }
+            }
+            shieldMenuRow(
+                symbol: "gearshape",
+                title: L10n.t("Все настройки…", "All Settings…"),
+                fg: fg
+            ) {
+                closeShieldMenu()
+                store.showSettings = true
+            }
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(width: min(290, metrics.width - 44))
-        .frame(maxHeight: maxMenuH)
+        .padding(.vertical, 6)
+
+        return ViewThatFits(in: .vertical) {
+            menuContent
+            ScrollView(.vertical, showsIndicators: false) {
+                menuContent
+            }
+        }
+        .frame(width: min(286, metrics.width - 44))
+        .frame(maxHeight: maxMenuH, alignment: .bottom)
         .background {
             LiquidGlassBackground(
                 shape: menuShape,

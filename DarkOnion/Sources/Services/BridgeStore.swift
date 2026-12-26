@@ -14,18 +14,19 @@ final class BridgeStore: ObservableObject {
     @Published var lastSourceName: String = "Встроенная база РФ"
     @Published var lastStatusMessage: String?
 
-    private let legacyStorageKey = "DarkOnion.Bridges.v1"
-    private let storageKey = "DarkOnion.Bridges.v2"
+    private let legacyStorageKeyV1 = "DarkOnion.Bridges.v1"
+    private let legacyStorageKeyV2 = "DarkOnion.Bridges.v2"
+    private let storageKey = "DarkOnion.Bridges.v3"
     private let updatedAtKey = "DarkOnion.Bridges.UpdatedAt"
     private let sourceNameKey = "DarkOnion.Bridges.SourceName"
     private var failedBridgeIDs: Set<UUID> = []
 
     private let defaultMirrors: [(name: String, url: String)] = [
-        ("GitLab RU Top-100", "https://gitlab.com/igareck/vpn-configs-for-russia/-/raw/main/TOR-BRIDGES/TOR_BRIDGES_TOP100.txt"),
         ("GitLab RU obfs4", "https://gitlab.com/igareck/vpn-configs-for-russia/-/raw/main/TOR-BRIDGES/TOR_BRIDGES_OBFS4.txt"),
+        ("GitLab RU Top-100", "https://gitlab.com/igareck/vpn-configs-for-russia/-/raw/main/TOR-BRIDGES/TOR_BRIDGES_TOP100.txt"),
         ("GitLab RU WebTunnel", "https://gitlab.com/igareck/vpn-configs-for-russia/-/raw/main/TOR-BRIDGES/TOR_BRIDGES_WEBTUNNEL.txt"),
-        ("GitHub RU Top-100", "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/TOR-BRIDGES/TOR_BRIDGES_TOP100.txt"),
         ("GitHub RU obfs4", "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/TOR-BRIDGES/TOR_BRIDGES_OBFS4.txt"),
+        ("GitHub RU Top-100", "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/TOR-BRIDGES/TOR_BRIDGES_TOP100.txt"),
         ("GitHub RU WebTunnel", "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/TOR-BRIDGES/TOR_BRIDGES_WEBTUNNEL.txt")
     ]
     private let moatBuiltinURL = URL(string: "https://bridges.torproject.org/moat/circumvention/builtin")!
@@ -34,14 +35,19 @@ final class BridgeStore: ObservableObject {
         load()
         if bridges.isEmpty {
             seedFromBundle()
-            // Preserve any user-added custom bridges from v1
-            if let old = SecureCryptoBox.loadEncrypted([TorBridge].self, forKey: legacyStorageKey) {
-                let existing = Set(bridges.map(\.rawLine))
-                let customs = old.filter { $0.isCustom && !existing.contains($0.rawLine) }
-                if !customs.isEmpty {
-                    bridges.insert(contentsOf: customs, at: 0)
-                    save()
+            // Preserve user-added custom bridges from v2 / v1
+            var customs: [TorBridge] = []
+            var existing = Set(bridges.map(\.rawLine))
+            for legacyKey in [legacyStorageKeyV2, legacyStorageKeyV1] {
+                if let old = SecureCryptoBox.loadEncrypted([TorBridge].self, forKey: legacyKey) {
+                    for b in old where b.isCustom && existing.insert(b.rawLine).inserted {
+                        customs.append(b)
+                    }
                 }
+            }
+            if !customs.isEmpty {
+                bridges.insert(contentsOf: customs, at: 0)
+                save()
             }
         }
     }
@@ -66,19 +72,19 @@ final class BridgeStore: ObservableObject {
         let parsed = Self.parseBridgeLines(content, isCustom: false)
         guard !parsed.isEmpty else { return }
         bridges = parsed
-        // Pre-select the top fastest TCP-verified bridges (too many bridges slows down Tor bootstrap)
+        // Pre-select a tight, fast set of verified bridges (5 obfs4 + 1 live webtunnel) for rapid bootstrap
         var obfsCount = 0
         var wtCount = 0
         for idx in bridges.indices {
-            if bridges[idx].transport == .obfs4 && obfsCount < 8 {
+            if bridges[idx].transport == .obfs4 && obfsCount < 5 {
                 bridges[idx].isSelected = true
                 obfsCount += 1
-            } else if bridges[idx].transport == .webtunnel && wtCount < 2 {
+            } else if bridges[idx].transport == .webtunnel && wtCount < 1 {
                 bridges[idx].isSelected = true
                 wtCount += 1
             }
         }
-        lastSourceName = "Проверенная база РФ (v2)"
+        lastSourceName = "Проверенная база РФ (v3)"
         save()
     }
 
@@ -319,7 +325,61 @@ final class BridgeStore: ObservableObject {
         return Self.parseBridgeLines(lines.joined(separator: "\n"), isCustom: false)
     }
 
-    // MARK: - Concurrent TCP Ping Test
+    // MARK: - Fast Auto Pre-Flight Selector
+
+    func quickSelectReachableBridges(limit: Int = 16, pick: Int = 5) async -> [TorBridge] {
+        // Reuse recent verified results (under 5 min) without delaying reconnect
+        let freshCutoff = Date().addingTimeInterval(-300)
+        let recentlyOnline = bridges.filter {
+            $0.isEnabled && $0.lastStatus == .online && ($0.lastTestedAt ?? .distantPast) > freshCutoff
+        }.sorted { ($0.latencyMs ?? 9999) < ($1.latencyMs ?? 9999) }
+        if recentlyOnline.count >= 3 {
+            return Array(recentlyOnline.prefix(pick))
+        }
+
+        let orderedCandidates = bridges.filter { $0.isEnabled && $0.transport != .snowflake }.sorted { a, b in
+            let rank: (TorBridge) -> Int = { x in
+                if x.isCustom { return 0 }
+                if x.transport == .obfs4 { return 1 }
+                if x.transport == .webtunnel { return 2 }
+                return 3
+            }
+            let ra = rank(a), rb = rank(b)
+            return ra != rb ? ra < rb : (a.latencyMs ?? 9999) < (b.latencyMs ?? 9999)
+        }
+        let sample = Array(orderedCandidates.prefix(limit))
+        guard !sample.isEmpty else { return [] }
+
+        var liveResults: [(UUID, Int)] = []
+        await withTaskGroup(of: (UUID, Int?).self) { group in
+            for b in sample {
+                let id = b.id
+                let bridgeCopy = b
+                group.addTask { (id, await Self.measureBridgeLatency(bridgeCopy, timeout: 2.0)) }
+            }
+            for await (id, rtt) in group {
+                if let idx = bridges.firstIndex(where: { $0.id == id }) {
+                    bridges[idx].latencyMs = rtt
+                    bridges[idx].lastTestedAt = Date()
+                    bridges[idx].lastStatus = rtt != nil ? .online : .offline
+                }
+                if let rtt { liveResults.append((id, rtt)) }
+            }
+        }
+        liveResults.sort { $0.1 < $1.1 }
+        let pickedIDs = Set(liveResults.prefix(pick).map(\.0))
+        if !pickedIDs.isEmpty {
+            for idx in bridges.indices {
+                bridges[idx].isSelected = pickedIDs.contains(bridges[idx].id)
+            }
+            save()
+            return bridges.filter { pickedIDs.contains($0.id) }.sorted { ($0.latencyMs ?? 9999) < ($1.latencyMs ?? 9999) }
+        }
+        save()
+        return []
+    }
+
+    // MARK: - Concurrent TCP / HTTPS Ping Test
 
     func testBridges(filter: BridgeTransport = .all, limit: Int = 25, autoSelectBest: Bool = false) async {
         guard !isTesting else { return }
@@ -337,8 +397,9 @@ final class BridgeStore: ObservableObject {
             var it = candidates.makeIterator()
             func next() {
                 if let b = it.next() {
-                    let h = b.testHost, p = b.testPort, id = b.id
-                    group.addTask { (id, await Self.measureTCPLatency(host: h, port: p, timeout: 2.8)) }
+                    let id = b.id
+                    let copy = b
+                    group.addTask { (id, await Self.measureBridgeLatency(copy, timeout: 2.8)) }
                 }
             }
             for _ in 0..<min(8, candidates.count) { next() }
@@ -358,9 +419,9 @@ final class BridgeStore: ObservableObject {
         }
         let online = bridges.filter { $0.lastStatus == .online }.sorted { ($0.latencyMs ?? 99_999) < ($1.latencyMs ?? 99_999) }
         if autoSelectBest, !online.isEmpty {
-            let best = Set(online.prefix(3).map(\.id))
+            let best = Set(online.prefix(5).map(\.id))
             for idx in bridges.indices { bridges[idx].isSelected = best.contains(bridges[idx].id) }
-            lastStatusMessage = "Выбраны лучшие \(best.count) моста (лучший: \(online.first?.latencyMs ?? 0) мс)"
+            lastStatusMessage = "Выбраны лучшие \(best.count) мостов (лучший: \(online.first?.latencyMs ?? 0) мс)"
             Haptics.success()
         } else if let fastest = online.first?.latencyMs {
             lastStatusMessage = "Онлайн: \(online.count)/\(candidates.count) • Лучший: \(fastest) мс"
@@ -370,6 +431,37 @@ final class BridgeStore: ObservableObject {
             Haptics.warning()
         }
         isTesting = false; save()
+    }
+
+    static func measureBridgeLatency(_ bridge: TorBridge, timeout: TimeInterval) async -> Int? {
+        if bridge.transport == .webtunnel,
+           let urlToken = bridge.rawLine.split(separator: " ").first(where: { $0.lowercased().hasPrefix("url=") }),
+           let rawURL = urlToken.split(separator: "=", maxSplits: 1).last,
+           let url = URL(string: String(rawURL)) {
+            return await measureWebTunnelHTTPS(url: url, timeout: timeout)
+        }
+        return await measureTCPLatency(host: bridge.testHost, port: bridge.testPort, timeout: timeout)
+    }
+
+    private static func measureWebTunnelHTTPS(url: URL, timeout: TimeInterval) async -> Int? {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = timeout
+        cfg.timeoutIntervalForResource = timeout
+        let session = URLSession(configuration: cfg)
+        defer { session.finishTasksAndInvalidate() }
+        let start = CFAbsoluteTimeGetCurrent()
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        do {
+            let (_, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse else { return nil }
+            // WebTunnel returns 404/400/405/426 on plain GET when healthy; reject 5xx (502/503/504)
+            guard http.statusCode < 500 else { return nil }
+            return max(1, Int(((CFAbsoluteTimeGetCurrent() - start) * 1000.0).rounded()))
+        } catch {
+            return nil
+        }
     }
 
     static func measureTCPLatency(host: String, port: UInt16, timeout: TimeInterval) async -> Int? {

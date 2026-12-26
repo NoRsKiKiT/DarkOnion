@@ -441,7 +441,6 @@ struct SettingsView: View {
                         pref?.pageZoom.map { "Масштаб \(Int(($0 * 100).rounded()))%" },
                         pref?.autoTranslateRU == true ? "Авто-перевод" : nil,
                         pref?.autoReaderMode == true ? "Чтение" : nil,
-                        pref?.comicStripMode == true ? "Комиксы" : nil,
                         pref?.blockAutoplay == true ? "Без автовоспроизв." : nil,
                         pref?.adBlockOverride.map { "AdBlock: \($0.title)" },
                         pref?.cookieModeOverride.map { "Cookies: \($0.title)" },
@@ -525,12 +524,7 @@ struct SettingsView: View {
                 .listRowBackground(rowBg)
             }
 
-            Section(L10n.t("Читалка комиксов", "Comic Reader")) {
-                Toggle(L10n.t("Лента без отступов", "Seamless vertical strip"), isOn: $settings.comicStripMode)
-                    .onChange(of: settings.comicStripMode) { _, on in
-                        browser.applyComicStripCommand?(on)
-                    }
-                    .listRowBackground(rowBg)
+            Section(L10n.t("Чтение страниц", "Page Reading")) {
                 Toggle(L10n.t("Тап по краям листает", "Tap left/right edge to scroll"), isOn: $settings.comicTapTurnPages)
                     .listRowBackground(rowBg)
             }
