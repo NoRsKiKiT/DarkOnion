@@ -4,46 +4,58 @@ import Foundation
 // MARK: - Search Engines
 
 enum SearchEngine: String, CaseIterable, Codable, Identifiable {
-    case duckDuckGoOnion = "ddg_onion"
     case torch = "torch"
     case ahmia = "ahmia"
     case haystak = "haystak"
-    case brave = "brave"
+    case youtube = "youtube"
+    case apple = "apple"
     case wikipedia = "wikipedia"
+    case duckDuckGoOnion = "ddg_onion"
+    case brave = "brave"
     case google = "google"
 
     var id: String { rawValue }
 
     static let startPageDefaults: [SearchEngine] = [
-        .duckDuckGoOnion, .torch, .ahmia, .haystak, .brave, .wikipedia
+        .torch, .ahmia, .haystak, .youtube, .apple, .wikipedia
+    ]
+
+    static let selectableSearchEngines: [SearchEngine] = [
+        .duckDuckGoOnion, .brave, .google, .torch, .ahmia, .haystak, .wikipedia
     ]
 
     var title: String {
         switch self {
-        case .duckDuckGoOnion: return "DuckDuckGo"
         case .torch: return "Torch"
         case .ahmia: return "Ahmia"
         case .haystak: return "Haystak"
-        case .brave: return "Brave"
+        case .youtube: return "YouTube"
+        case .apple: return "Apple"
         case .wikipedia: return "Wikipedia"
+        case .duckDuckGoOnion: return "DuckDuckGo"
+        case .brave: return "Brave"
         case .google: return "Google"
         }
     }
 
     var homeURL: URL {
         switch self {
-        case .duckDuckGoOnion:
-            return URL(string: "https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/")!
         case .torch:
             return URL(string: "http://xmh57jrknzkhv6y3ls3ubitzfqnkrwxhopf5aygthi7d6rplyvk3noyd.onion/")!
         case .ahmia:
             return URL(string: "http://juhanurmihxlp77nkq76byazcldy2hlmovfu2epvl5ankdibsot4csyd.onion/")!
         case .haystak:
             return URL(string: "http://haystak5njsmn2hqkewecpaxetahtwhsbsa64jom2k22z5afxhnpxfid.onion/")!
-        case .brave:
-            return URL(string: "https://search.brave.com/")!
+        case .youtube:
+            return URL(string: "https://www.youtube.com/")!
+        case .apple:
+            return URL(string: "https://www.apple.com/")!
         case .wikipedia:
             return URL(string: "https://ru.wikipedia.org/")!
+        case .duckDuckGoOnion:
+            return URL(string: "https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/")!
+        case .brave:
+            return URL(string: "https://search.brave.com/")!
         case .google:
             return URL(string: "https://www.google.com/")!
         }
@@ -54,8 +66,6 @@ enum SearchEngine: String, CaseIterable, Codable, Identifiable {
             return homeURL
         }
         switch self {
-        case .duckDuckGoOnion:
-            components.queryItems = [URLQueryItem(name: "q", value: query)]
         case .torch:
             components.path = "/cgi-bin/omega/omega"
             components.queryItems = [URLQueryItem(name: "P", value: query)]
@@ -64,12 +74,19 @@ enum SearchEngine: String, CaseIterable, Codable, Identifiable {
             components.queryItems = [URLQueryItem(name: "q", value: query)]
         case .haystak:
             components.queryItems = [URLQueryItem(name: "q", value: query)]
-        case .brave:
-            components.path = "/search"
-            components.queryItems = [URLQueryItem(name: "q", value: query)]
+        case .youtube:
+            components.path = "/results"
+            components.queryItems = [URLQueryItem(name: "search_query", value: query)]
+        case .apple:
+            components.path = "/us/search/\(query)"
         case .wikipedia:
             components.path = "/w/index.php"
             components.queryItems = [URLQueryItem(name: "search", value: query)]
+        case .duckDuckGoOnion:
+            components.queryItems = [URLQueryItem(name: "q", value: query)]
+        case .brave:
+            components.path = "/search"
+            components.queryItems = [URLQueryItem(name: "q", value: query)]
         case .google:
             components.path = "/search"
             components.queryItems = [URLQueryItem(name: "q", value: query)]
@@ -381,7 +398,6 @@ struct SitePreference: Codable, Hashable {
     var allowJavaScript: Bool = true
     var adBlockOverride: AdBlockMode? = nil
     var cookieModeOverride: CookieBannerMode? = nil
-    var forceDarkCSS: Bool? = nil
     var desktopMode: Bool? = nil
     var antiRedirectEnabled: Bool = true
     var pageZoom: Double? = nil
@@ -399,7 +415,6 @@ struct SitePreference: Codable, Hashable {
         allowJavaScript: Bool = true,
         adBlockOverride: AdBlockMode? = nil,
         cookieModeOverride: CookieBannerMode? = nil,
-        forceDarkCSS: Bool? = nil,
         desktopMode: Bool? = nil,
         antiRedirectEnabled: Bool = true,
         pageZoom: Double? = nil,
@@ -416,7 +431,6 @@ struct SitePreference: Codable, Hashable {
         self.allowJavaScript = allowJavaScript
         self.adBlockOverride = adBlockOverride
         self.cookieModeOverride = cookieModeOverride
-        self.forceDarkCSS = forceDarkCSS
         self.desktopMode = desktopMode
         self.antiRedirectEnabled = antiRedirectEnabled
         self.pageZoom = pageZoom
@@ -436,7 +450,6 @@ struct SitePreference: Codable, Hashable {
         allowJavaScript = try c.decodeIfPresent(Bool.self, forKey: .allowJavaScript) ?? true
         adBlockOverride = try c.decodeIfPresent(AdBlockMode.self, forKey: .adBlockOverride)
         cookieModeOverride = try c.decodeIfPresent(CookieBannerMode.self, forKey: .cookieModeOverride)
-        forceDarkCSS = try c.decodeIfPresent(Bool.self, forKey: .forceDarkCSS)
         desktopMode = try c.decodeIfPresent(Bool.self, forKey: .desktopMode)
         antiRedirectEnabled = try c.decodeIfPresent(Bool.self, forKey: .antiRedirectEnabled) ?? true
         pageZoom = try c.decodeIfPresent(Double.self, forKey: .pageZoom)

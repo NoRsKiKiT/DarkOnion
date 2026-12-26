@@ -34,8 +34,12 @@ final class TorManager: ObservableObject {
     @Published private(set) var isSpeedTesting: Bool = false
     @Published private(set) var lastSpeedTest: TorSpeedTestResult?
     @Published private(set) var connectedSince: Date?
+    @Published private(set) var torExitCheckStatus: String = ""
+    @Published private(set) var isVerifyingExit: Bool = false
 
     private var torThread: TorThread?
+    private var vpnDirectFailedForInterface: String?
+    private var exitCheckAutoRetried = false
     private var torController: TorController?
     private var activeConfig: TorConfiguration?
     private var activeControlPortFile: URL?
@@ -271,19 +275,25 @@ final class TorManager: ObservableObject {
 
         let useBridges: Bool
         switch settings.torMode {
-        case .vpnDirect: useBridges = false
-        case .bridges: useBridges = true
-        case .auto: useBridges = !isExternalVPNActive || forceBridgesFallback
-        case .customSocks5: useBridges = false
+        case .vpnDirect:
+            useBridges = false
+            vpnDirectFailedForInterface = nil
+        case .bridges:
+            useBridges = true
+        case .auto:
+            let vpnFailed = isExternalVPNActive && !detectedVPNInterface.isEmpty && vpnDirectFailedForInterface == detectedVPNInterface
+            useBridges = !isExternalVPNActive || forceBridgesFallback || vpnFailed
+        case .customSocks5:
+            useBridges = false
         }
 
         if settings.torMode == .auto && useBridges {
             phase = .connecting(progress: 4, summary: "Подбор быстрых мостов…")
             syncLiveActivity()
-            let best = await BridgeStore.shared.quickSelectReachableBridges(limit: 16, pick: 5)
+            let best = await BridgeStore.shared.quickSelectReachableBridges(limit: 12, pick: 6)
             guard connectAttemptID == attemptID, !Task.isCancelled else { return }
             if !best.isEmpty {
-                appendLog("Авто-подбор: найдено \(best.count) быстрых мостов (лучший \(best.first?.latencyMs ?? 0) мс)")
+                appendLog("Авто-подбор: найдено \(best.count) мостов (лучший \(best.first?.latencyMs ?? 0) мс)")
             }
         }
 
@@ -327,15 +337,19 @@ final class TorManager: ObservableObject {
         config.geoip6File = Bundle.main.url(forResource: "geoip6", withExtension: nil)
 
         let options = config.options ?? NSMutableDictionary()
-        options.setObject("auto", forKey: "SocksPort" as NSString)
+        options.setObject("127.0.0.1:auto", forKey: "SocksPort" as NSString)
         options.setObject("0", forKey: "DNSPort" as NSString)
+        options.setObject("10.192.0.0/10", forKey: "VirtualAddrNetworkIPv4" as NSString)
+        options.setObject("1", forKey: "AutomapHostsOnResolve" as NSString)
+        options.setObject("1", forKey: "ClientUseIPv4" as NSString)
         options.setObject("0", forKey: "ClientUseIPv6" as NSString)
         options.setObject("1", forKey: "UseEntryGuards" as NSString)
         options.setObject("2", forKey: "NumEntryGuards" as NSString)
-        options.setObject("1", forKey: "LearnCircuitBuildTimeout" as NSString)
-        options.setObject("35", forKey: "CircuitBuildTimeout" as NSString)
-        options.setObject("45", forKey: "KeepalivePeriod" as NSString)
-        options.setObject("90", forKey: "SocksTimeout" as NSString)
+        // Disable aggressive CBT learning so 6-hop .onion v3 rendezvous circuits are not aborted early
+        options.setObject("0", forKey: "LearnCircuitBuildTimeout" as NSString)
+        options.setObject("60", forKey: "CircuitBuildTimeout" as NSString)
+        options.setObject("30", forKey: "KeepalivePeriod" as NSString)
+        options.setObject("120", forKey: "SocksTimeout" as NSString)
         options.setObject("0", forKey: "ConnectionPadding" as NSString)
         options.setObject("900", forKey: "MaxCircuitDirtiness" as NSString)
 
@@ -544,18 +558,21 @@ final class TorManager: ObservableObject {
     private func scheduleFailoverWatchdogIfNeeded(useBridges: Bool, settings: AppSettings, attemptID: UUID) {
         failoverWatchdog?.cancel()
         if !useBridges && settings.torMode == .auto {
-            // Commercial VPNs / DPI frequently drop direct Tor relay handshakes (stuck at 10% "Connected to a relay").
-            // Give first consensus download 18s; if still stalled below 25%, automatically pivot to fastest verified bridges.
+            // Commercial VPNs often drop raw Tor relay handshakes. Switch to curated bridges after 10s
+            // and remember this VPN interface so Auto stops retrying dead direct VPN+Tor.
             failoverWatchdog = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 18_000_000_000)
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     guard let self, self.connectAttemptID == attemptID, !self.phase.isConnected else { return }
                     if case .connecting(let p, _) = self.phase, p >= 25 { return }
                     self.syncTorLogFile()
+                    if !self.detectedVPNInterface.isEmpty {
+                        self.vpnDirectFailedForInterface = self.detectedVPNInterface
+                    }
                     self.forceBridgesFallback = true
-                    self.appendLog("VPN / сеть режет прямой Tor → авто-переключение на мосты…")
-                    BrowserStore.shared.showToast(L10n.t("Прямой Tor недоступен → включаем мосты…", "Direct Tor stalled → switching to bridges…"), symbol: "antenna.radiowaves.left.and.right", style: .warning)
+                    self.appendLog("VPN режет прямой Tor → переключение на проверенные мосты…")
+                    BrowserStore.shared.showToast(L10n.t("Переключаемся на быстрые мосты…", "Switching to fast bridges…"), symbol: "antenna.radiowaves.left.and.right", style: .warning)
                     self.connect(resetFailover: false)
                 }
             }
@@ -563,7 +580,7 @@ final class TorManager: ObservableObject {
         }
         guard useBridges && settings.autoFailoverBridges && failoverAttempts < 4 else { return }
         failoverWatchdog = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 32_000_000_000)
+            try? await Task.sleep(nanoseconds: 30_000_000_000)
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self, self.connectAttemptID == attemptID, !self.phase.isConnected else { return }
@@ -572,7 +589,7 @@ final class TorManager: ObservableObject {
                 let next = BridgeStore.shared.pickFailoverBridges(afterFailed: self.attemptedBridges, network: self.currentNetworkKind)
                 if !next.isEmpty {
                     self.failoverAttempts += 1
-                    self.appendLog("Мосты не ответили за 32с → авто-переключение (#\(self.failoverAttempts))")
+                    self.appendLog("Мосты не ответили за 30с → авто-переключение (#\(self.failoverAttempts))")
                     BrowserStore.shared.showToast(L10n.t("Смена моста на резервный…", "Switching to backup bridge…"), symbol: "arrow.triangle.2.circlepath", style: .warning)
                     self.connect(resetFailover: false)
                 }
@@ -766,23 +783,71 @@ final class TorManager: ObservableObject {
                 guard error == nil, let portValue = portNum?.uint16Value, portValue > 0 else {
                     self.phase = .error(error?.localizedDescription ?? "Не получен SOCKS5-порт"); self.syncLiveActivity(); return
                 }
-                if let host, !host.isEmpty {
-                    self.socksHost = host
-                } else {
+                let trimmed = (host ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if trimmed.isEmpty || trimmed == "localhost" || trimmed == "0.0.0.0" || trimmed == "::1" || trimmed == "[::1]" {
                     self.socksHost = "127.0.0.1"
+                } else {
+                    self.socksHost = trimmed
                 }
                 self.socksPort = portValue
                 self.activeTransportLabel = label
                 self.phase = .connected
                 self.connectedSince = Date()
+                self.exitCheckAutoRetried = false
+                self.torExitCheckStatus = L10n.t("Проверка канала…", "Checking exit…")
                 self.proxyGeneration = UUID()
                 if !self.attemptedBridges.isEmpty {
                     BridgeStore.shared.markBridgesWorked(self.attemptedBridges.map(\.id), on: self.currentNetworkKind)
                 }
-                self.appendLog("Tor готов • \(label) • \(self.currentNetworkKind.title)")
+                self.appendLog("Tor готов • \(label) • SOCKS \(self.socksHost):\(portValue)")
                 self.syncLiveActivity(); Haptics.success()
                 self.refreshCircuits()
                 Task { await self.measureLocalTorRTT() }
+                Task { await self.verifyTorExit(autoRotateIfDead: true) }
+            }
+        }
+    }
+
+    func verifyTorExit(autoRotateIfDead: Bool) async {
+        guard phase.isConnected, let proxy = activeProxyConfiguration, !isVerifyingExit else { return }
+        isVerifyingExit = true
+        defer { isVerifyingExit = false }
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.proxyConfigurations = [proxy]
+        cfg.timeoutIntervalForRequest = 20
+        cfg.timeoutIntervalForResource = 25
+        let session = URLSession(configuration: cfg)
+        defer { session.finishTasksAndInvalidate() }
+
+        guard let url = URL(string: "https://check.torproject.org/api/ip") else { return }
+        let start = CFAbsoluteTimeGetCurrent()
+        do {
+            let (data, resp) = try await session.data(from: url)
+            let ms = max(1, Int(((CFAbsoluteTimeGetCurrent() - start) * 1000.0).rounded()))
+            guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                torExitCheckStatus = L10n.t("Выход не ответил — смените цепочку", "Exit did not answer — rotate circuit")
+                return
+            }
+            let isTor = (json["IsTor"] as? Bool) ?? false
+            let ip = (json["IP"] as? String) ?? "?"
+            recordLatency(min(999, ms))
+            if isTor {
+                torExitCheckStatus = "OK • Tor IP \(ip) (\(ms) мс)"
+                appendLog("Проверка Tor OK: IP \(ip) за \(ms) мс")
+            } else {
+                torExitCheckStatus = L10n.t("Внимание: выход IP \(ip) (не Tor)", "Warning: IP \(ip) (not Tor)")
+                appendLog("Проверка Tor warning: IsTor=false IP=\(ip)")
+            }
+        } catch {
+            appendLog("Проверка канала Tor ошибка: \(error.localizedDescription)")
+            if autoRotateIfDead && !exitCheckAutoRetried {
+                exitCheckAutoRetried = true
+                torExitCheckStatus = L10n.t("Цепочка тормозит → меняем IP…", "Slow circuit → rotating IP…")
+                requestNewCircuit()
+            } else {
+                torExitCheckStatus = L10n.t("Трафик не проходит — попробуйте другие мосты", "No traffic — try different bridges")
             }
         }
     }
@@ -793,6 +858,8 @@ final class TorManager: ObservableObject {
         failoverWatchdog?.cancel()
         pauseTorEngine()
         socksPort = 0; circuitHops = []; connectedSince = nil
+        torExitCheckStatus = ""
+        isVerifyingExit = false
         phase = .disconnected
         proxyGeneration = UUID()
         endLiveActivity()

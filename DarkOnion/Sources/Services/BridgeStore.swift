@@ -16,17 +16,16 @@ final class BridgeStore: ObservableObject {
 
     private let legacyStorageKeyV1 = "DarkOnion.Bridges.v1"
     private let legacyStorageKeyV2 = "DarkOnion.Bridges.v2"
-    private let storageKey = "DarkOnion.Bridges.v3"
+    private let legacyStorageKeyV3 = "DarkOnion.Bridges.v3"
+    private let storageKey = "DarkOnion.Bridges.v4"
     private let updatedAtKey = "DarkOnion.Bridges.UpdatedAt"
     private let sourceNameKey = "DarkOnion.Bridges.SourceName"
     private var failedBridgeIDs: Set<UUID> = []
 
     private let defaultMirrors: [(name: String, url: String)] = [
         ("GitLab RU obfs4", "https://gitlab.com/igareck/vpn-configs-for-russia/-/raw/main/TOR-BRIDGES/TOR_BRIDGES_OBFS4.txt"),
-        ("GitLab RU Top-100", "https://gitlab.com/igareck/vpn-configs-for-russia/-/raw/main/TOR-BRIDGES/TOR_BRIDGES_TOP100.txt"),
-        ("GitLab RU WebTunnel", "https://gitlab.com/igareck/vpn-configs-for-russia/-/raw/main/TOR-BRIDGES/TOR_BRIDGES_WEBTUNNEL.txt"),
         ("GitHub RU obfs4", "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/TOR-BRIDGES/TOR_BRIDGES_OBFS4.txt"),
-        ("GitHub RU Top-100", "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/TOR-BRIDGES/TOR_BRIDGES_TOP100.txt"),
+        ("GitLab RU WebTunnel", "https://gitlab.com/igareck/vpn-configs-for-russia/-/raw/main/TOR-BRIDGES/TOR_BRIDGES_WEBTUNNEL.txt"),
         ("GitHub RU WebTunnel", "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/TOR-BRIDGES/TOR_BRIDGES_WEBTUNNEL.txt")
     ]
     private let moatBuiltinURL = URL(string: "https://bridges.torproject.org/moat/circumvention/builtin")!
@@ -35,10 +34,10 @@ final class BridgeStore: ObservableObject {
         load()
         if bridges.isEmpty {
             seedFromBundle()
-            // Preserve user-added custom bridges from v2 / v1
+            // Preserve user-added custom bridges from previous versions
             var customs: [TorBridge] = []
             var existing = Set(bridges.map(\.rawLine))
-            for legacyKey in [legacyStorageKeyV2, legacyStorageKeyV1] {
+            for legacyKey in [legacyStorageKeyV3, legacyStorageKeyV2, legacyStorageKeyV1] {
                 if let old = SecureCryptoBox.loadEncrypted([TorBridge].self, forKey: legacyKey) {
                     for b in old where b.isCustom && existing.insert(b.rawLine).inserted {
                         customs.append(b)
@@ -72,19 +71,13 @@ final class BridgeStore: ObservableObject {
         let parsed = Self.parseBridgeLines(content, isCustom: false)
         guard !parsed.isEmpty else { return }
         bridges = parsed
-        // Pre-select a tight, fast set of verified bridges (5 obfs4 + 1 live webtunnel) for rapid bootstrap
-        var obfsCount = 0
-        var wtCount = 0
-        for idx in bridges.indices {
-            if bridges[idx].transport == .obfs4 && obfsCount < 5 {
-                bridges[idx].isSelected = true
-                obfsCount += 1
-            } else if bridges[idx].transport == .webtunnel && wtCount < 1 {
-                bridges[idx].isSelected = true
-                wtCount += 1
-            }
+        // Pre-select the top 6 curated live obfs4 bridges for fast, reliable bootstrap
+        var selectedCount = 0
+        for idx in bridges.indices where selectedCount < 6 {
+            bridges[idx].isSelected = true
+            selectedCount += 1
         }
-        lastSourceName = "Проверенная база РФ (v3)"
+        lastSourceName = "Проверенная база (12 obfs4)"
         save()
     }
 

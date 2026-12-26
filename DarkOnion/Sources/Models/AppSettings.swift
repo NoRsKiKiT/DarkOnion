@@ -87,7 +87,6 @@ final class AppSettings: ObservableObject {
     @Published var wallpaperBlur: Double { didSet { save(wallpaperBlur, "wallpaperBlur") } }
     @Published var glassOpacity: Double { didSet { save(glassOpacity, "glassOpacity") } }
     @Published var gyroParallaxEnabled: Bool { didSet { save(gyroParallaxEnabled, "gyroParallaxEnabled") } }
-    @Published var forceDarkWebsites: Bool { didSet { save(forceDarkWebsites, "forceDarkWebsites") } }
     @Published var comicBrightnessDimmer: Double { didSet { save(comicBrightnessDimmer, "comicBrightnessDimmer") } }
     @Published var comicTapTurnPages: Bool { didSet { save(comicTapTurnPages, "comicTapTurnPages") } }
     @Published var selectedAppIcon: AlternateIconChoice { didSet { save(selectedAppIcon.rawValue, "selectedAppIcon") } }
@@ -166,7 +165,6 @@ final class AppSettings: ObservableObject {
             "wallpaperBlur": 0.0,
             "glassOpacity": 0.56,
             "gyroParallaxEnabled": true,
-            "forceDarkWebsites": false,
             "comicBrightnessDimmer": 0.0,
             "comicTapTurnPages": false,
             "selectedAppIcon": AlternateIconChoice.obsidian.rawValue,
@@ -258,7 +256,6 @@ final class AppSettings: ObservableObject {
         wallpaperBlur = defaults.double(forKey: "wallpaperBlur")
         glassOpacity = defaults.double(forKey: "glassOpacity")
         gyroParallaxEnabled = defaults.bool(forKey: "gyroParallaxEnabled")
-        forceDarkWebsites = defaults.bool(forKey: "forceDarkWebsites")
         comicBrightnessDimmer = defaults.double(forKey: "comicBrightnessDimmer")
         comicTapTurnPages = defaults.bool(forKey: "comicTapTurnPages")
         selectedAppIcon = AlternateIconChoice(rawValue: defaults.string(forKey: "selectedAppIcon") ?? "") ?? .obsidian

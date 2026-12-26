@@ -132,8 +132,21 @@ jobs:
         run: |
           TAG="latest"
           SHORT_SHA="${GITHUB_SHA:0:7}"
-          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
-          gh release create "$TAG" build/DarkOnion.ipa \
-            --title "DarkOnion V 1.0 iOS (Sideloadly IPA)" \
-            --notes "DarkOnion V 1.0: Приветствие и быстрая настройка при запуске, Safari-группы вкладок (Обычные / Инкогнито / porno за Face ID с тегами и Drag & Drop), AdBlock Premium + анти-редирект, блокировщик cookie-баннеров, перевод текста на фото (Vision OCR), спидтест Tor, авто-переключение мостов РФ с памятью Wi-Fi/LTE, выбор страны выхода, оффлайн-архив, авто-открытие Video HUD, универсальная загрузка видео, 3 темы (Светлая/Тёмная/OLED), 7 обоев + Фото, минималистичные иконки iOS, проверка обновлений GitHub, настройка толщины и масштаба шрифта UI, маскировка, жест паники, RU/EN, Widget и Dynamic Island. <!-- build-commit:${SHORT_SHA} -->" \
-            --latest
+          NOTES="DarkOnion V 1.0: Tor с изолированным SOCKS5-хранилищем и проверкой канала, 12 актуальных obfs4 мостов (РФ/авто), страница ошибки с повтором, плотное меню щита без пустого места, быстрый перевод страниц и комиксов при прокрутке (в меню …), богатые iOS-иконки избранного (Torch, Ahmia, Haystak, YouTube, Apple, Wikipedia), AdBlock Premium + анти-редирект, Safari-группы вкладок (Обычные / Инкогнито / porno за Face ID), менеджер паролей, авто-открытие Video HUD, 3 темы (Светлая/Тёмная/OLED), 7 обоев + Фото, раздел «О приложении», RU/EN, Widget и Dynamic Island. <!-- build-commit:${SHORT_SHA} -->"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" build/DarkOnion.ipa --clobber
+            gh release edit "$TAG" \
+              --draft=false \
+              --latest \
+              --title "DarkOnion V 1.0 iOS (Sideloadly IPA)" \
+              --notes "$NOTES"
+          else
+            gh release create "$TAG" build/DarkOnion.ipa \
+              --title "DarkOnion V 1.0 iOS (Sideloadly IPA)" \
+              --notes "$NOTES" \
+              --latest
+          fi
+          # Sanity guard: ensure published release is NOT a draft
+          IS_DRAFT=$(gh release view "$TAG" --json isDraft --jq '.isDraft')
+          echo "Published release isDraft=$IS_DRAFT"
+          test "$IS_DRAFT" = "false"

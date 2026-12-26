@@ -190,6 +190,38 @@ struct TorControlSheet: View {
 
                 // Active Circuit & Protection Summary
                 Section(L10n.t("СОСТОЯНИЕ И ЗАЩИТА", "STATUS & SHIELD")) {
+                    if tor.phase.isConnected {
+                        HStack(spacing: 12) {
+                            TelegramSquircleIcon(
+                                symbol: tor.torExitCheckStatus.hasPrefix("OK") ? "checkmark.circle.fill" : "network",
+                                colors: [tor.torExitCheckStatus.hasPrefix("OK") ? Color(hex: "30B866") : Color(hex: "0A84FF")],
+                                size: 28
+                            )
+                            VStack(alignment: .leading, spacing: 1.5) {
+                                Text(L10n.t("Проверка канала Tor", "Tor Traffic Check"))
+                                    .font(ThemePalette.uiFont(14.5, weight: .medium))
+                                    .foregroundStyle(textPrimary)
+                                Text(tor.isVerifyingExit
+                                     ? L10n.t("Проверяем трафик…", "Verifying traffic…")
+                                     : (tor.torExitCheckStatus.isEmpty ? L10n.t("Нажмите для проверки .onion/выхода", "Tap to verify exit routing") : tor.torExitCheckStatus))
+                                    .font(ThemePalette.uiFont(11.5))
+                                    .foregroundStyle(tor.torExitCheckStatus.hasPrefix("OK") ? ThemePalette.online : textSecondary)
+                                    .lineLimit(2)
+                            }
+                            Spacer()
+                            if tor.isVerifyingExit {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Button(L10n.t("Тест", "Test")) {
+                                    Haptics.light()
+                                    Task { await tor.verifyTorExit(autoRotateIfDead: false) }
+                                }
+                                .font(ThemePalette.uiFont(12.5, weight: .semibold))
+                                .foregroundStyle(Color(hex: "0A84FF"))
+                            }
+                        }
+                        .listRowBackground(cardBg)
+                    }
                     circuitSectionContent
                         .listRowBackground(cardBg)
                     protectionSummaryRow

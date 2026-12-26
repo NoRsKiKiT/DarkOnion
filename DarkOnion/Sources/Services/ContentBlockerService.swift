@@ -590,7 +590,7 @@ final class ContentBlockerService {
     })();
     """#
 
-    // Safari-style Fast Webpage + Automatic In-Place Photo Translator (viewport-first + parallel batches + canvas fast-path)
+    // Safari-style Fast Webpage + Continuous Comic-Scroll Image Translator
     static func livePageTranslateScriptSource(target: String = "ru") -> String {
         let safeTarget = target == "en" ? "en" : "ru"
         return #"""
@@ -602,7 +602,9 @@ final class ContentBlockerService {
           }
           window.__doTranslateActive = true;
           window.__doOrigTextNodes = [];
+          window.__doSeenNodes = new WeakSet();
           window.__doTranslatedImgs = new Set();
+          window.__doWaitingImgs = new WeakSet();
           window.__doTextBatchSeq = 0;
           window.__doBatchMap = {};
 
@@ -616,7 +618,7 @@ final class ContentBlockerService {
             pill.id = 'darkonion-translate-pill';
             pill.type = 'button';
             pill.textContent = (targetLang === 'ru' ? 'RU • Оригинал' : 'EN • Original');
-            pill.style.cssText = 'position:fixed;top:14px;right:14px;z-index:2147483640;padding:7px 13px;border-radius:18px;border:0.75px solid rgba(255,255,255,0.28);background:rgba(18,18,22,0.74);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);color:#fff;font:600 12px -apple-system,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,0.35);cursor:pointer;';
+            pill.style.cssText = 'position:fixed;top:14px;right:14px;z-index:2147483640;padding:7px 13px;border-radius:18px;border:0.75px solid rgba(255,255,255,0.28);background:rgba(18,18,22,0.78);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);color:#fff;font:600 12px -apple-system,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,0.35);cursor:pointer;';
             pill.addEventListener('click', function() {
               window.__doRestoreOriginal && window.__doRestoreOriginal();
             });
@@ -624,6 +626,7 @@ final class ContentBlockerService {
           }
 
           window.__doApplyTextBatch = function(batchId, translatedArray) {
+            if (!window.__doTranslateActive) return;
             var nodes = window.__doBatchMap[batchId];
             if (!nodes || !translatedArray) return;
             for (var i = 0; i < nodes.length && i < translatedArray.length; i++) {
@@ -646,12 +649,13 @@ final class ContentBlockerService {
               for (var k = existing.length - 1; k >= 0; k--) {
                 if (existing[k].getAttribute('data-src') === imgUrl) existing[k].remove();
               }
-              var rect = img.getBoundingClientRect();
-              if (rect.width < 120 || rect.height < 80) continue;
+              var w = img.offsetWidth || img.getBoundingClientRect().width;
+              var h = img.offsetHeight || img.getBoundingClientRect().height;
+              if (w < 120 || h < 80) continue;
               var layer = document.createElement('div');
               layer.className = '__do-ocr-layer';
               layer.setAttribute('data-src', imgUrl);
-              layer.style.cssText = 'position:absolute;top:' + img.offsetTop + 'px;left:' + img.offsetLeft + 'px;width:' + img.offsetWidth + 'px;height:' + img.offsetHeight + 'px;pointer-events:none;overflow:hidden;z-index:2147482000;';
+              layer.style.cssText = 'position:absolute;top:' + img.offsetTop + 'px;left:' + img.offsetLeft + 'px;width:' + w + 'px;height:' + h + 'px;pointer-events:none;overflow:hidden;z-index:2147482000;';
               for (var j = 0; j < blocks.length; j++) {
                 var b = blocks[j];
                 if (!b || !b.t) continue;
@@ -661,12 +665,12 @@ final class ContentBlockerService {
                 var ty = Math.max(0, (b.y - padY)) * 100;
                 var bw = Math.min(100 - lx, (b.w + padX * 2) * 100);
                 var bh = Math.min(100 - ty, (b.h + padY * 2) * 100);
-                var pxH = Math.max(8.5, Math.min(20, b.h * img.offsetHeight * 0.76));
+                var pxH = Math.max(8.5, Math.min(20, b.h * h * 0.76));
                 var bgCol = b.bg || '#FFFFFF';
                 var fgCol = b.fg || '#111111';
                 var box = document.createElement('div');
                 box.textContent = b.t;
-                box.style.cssText = 'position:absolute;left:' + lx + '%;top:' + ty + '%;width:' + bw + '%;min-height:' + bh + '%;display:flex;align-items:center;justify-content:center;text-align:center;background:' + bgCol + ';color:' + fgCol + ';border-radius:4px;padding:1px 2px;box-sizing:border-box;font:700 ' + pxH + 'px/1.05 -apple-system,sans-serif;word-break:break-word;box-shadow:0 0 2px ' + bgCol + ';';
+                box.style.cssText = 'position:absolute;left:' + lx + '%;top:' + ty + '%;width:' + bw + '%;min-height:' + bh + '%;display:flex;align-items:center;justify-content:center;text-align:center;background:' + bgCol + ';color:' + fgCol + ';border-radius:4px;padding:1px 2px;box-sizing:border-box;font:700 ' + pxH + 'px/1.06 -apple-system,sans-serif;word-break:break-word;box-shadow:0 0 2px ' + bgCol + ';';
                 layer.appendChild(box);
               }
               host.appendChild(layer);
@@ -686,54 +690,56 @@ final class ContentBlockerService {
             var p = document.getElementById('darkonion-translate-pill');
             if (p) p.remove();
             if (window.__doImgObserver) { window.__doImgObserver.disconnect(); window.__doImgObserver = null; }
+            if (window.__doMutObserver) { window.__doMutObserver.disconnect(); window.__doMutObserver = null; }
+            if (window.__doScrollHandler) { window.removeEventListener('scroll', window.__doScrollHandler); window.__doScrollHandler = null; }
             notify({ pageTranslateState: false });
           };
 
-          // Collect text nodes and prioritize visible viewport first (Safari-like instant response!)
           var skipTags = { SCRIPT:1, STYLE:1, NOSCRIPT:1, CODE:1, PRE:1, TEXTAREA:1, INPUT:1, SELECT:1, SVG:1 };
-          var walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT, null);
-          var vh = window.innerHeight || 844;
-          var visibleItems = [], offscreenItems = [], n;
-          while ((n = walker.nextNode())) {
-            var parent = n.parentElement;
-            if (!parent || skipTags[parent.tagName] || parent.id === 'darkonion-translate-pill') continue;
-            var val = (n.nodeValue || '').trim();
-            if (val.length < 2 || val.length > 900) continue;
-            if (targetLang === 'ru') {
-              var cyr = val.match(/[\u0400-\u04FF]/g);
-              var letMatch = val.match(/[A-Za-z\u0400-\u04FF]/g);
+
+          function scanAndTranslateText(root) {
+            if (!window.__doTranslateActive) return;
+            var walker = document.createTreeWalker(root || document.body || document.documentElement, NodeFilter.SHOW_TEXT, null);
+            var vh = window.innerHeight || 844;
+            var visibleItems = [], offscreenItems = [], n;
+            while ((n = walker.nextNode())) {
+              if (window.__doSeenNodes.has(n)) continue;
+              var parent = n.parentElement;
+              if (!parent || skipTags[parent.tagName] || parent.id === 'darkonion-translate-pill' || (parent.closest && parent.closest('.__do-ocr-layer'))) continue;
+              var val = (n.nodeValue || '').trim();
+              if (val.length < 2 || val.length > 1400) continue;
+              var letMatch = val.match(/[A-Za-z\u00C0-\u024F\u0400-\u04FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/g);
               if (!letMatch || letMatch.length < 2) continue;
-              if (cyr && (cyr.length / letMatch.length) > 0.72) continue;
+              if (targetLang === 'ru') {
+                var cyr = val.match(/[\u0400-\u04FF]/g);
+                if (cyr && (cyr.length / letMatch.length) > 0.72) continue;
+              }
+              window.__doSeenNodes.add(n);
+              window.__doOrigTextNodes.push({ node: n, orig: n.nodeValue });
+              var r = parent.getBoundingClientRect ? parent.getBoundingClientRect() : null;
+              var entry = { node: n, text: val };
+              if (r && r.bottom >= -150 && r.top <= vh + 350) visibleItems.push(entry);
+              else offscreenItems.push(entry);
+              if (window.__doOrigTextNodes.length >= 1800) break;
             }
-            var r = parent.getBoundingClientRect ? parent.getBoundingClientRect() : null;
-            var entry = { node: n, text: val };
-            if (r && r.bottom >= -100 && r.top <= vh + 220) {
-              visibleItems.push(entry);
-            } else {
-              offscreenItems.push(entry);
+            var ordered = visibleItems.concat(offscreenItems);
+            var chunkSize = 40;
+            for (var s = 0; s < ordered.length; s += chunkSize) {
+              var slice = ordered.slice(s, s + chunkSize);
+              var bNodes = [], bTexts = [];
+              for (var t = 0; t < slice.length; t++) {
+                bNodes.push(slice[t].node);
+                bTexts.push(slice[t].text);
+              }
+              var bid = ++window.__doTextBatchSeq;
+              window.__doBatchMap[bid] = bNodes;
+              notify({ translatePageBatch: { id: bid, texts: bTexts, target: targetLang } });
             }
-            window.__doOrigTextNodes.push({ node: n, orig: n.nodeValue });
-            if (window.__doOrigTextNodes.length >= 520) break;
           }
 
-          var ordered = visibleItems.concat(offscreenItems);
-          var chunkSize = 35;
-          for (var s = 0; s < ordered.length; s += chunkSize) {
-            var slice = ordered.slice(s, s + chunkSize);
-            var bNodes = [], bTexts = [];
-            for (var t = 0; t < slice.length; t++) {
-              bNodes.push(slice[t].node);
-              bTexts.push(slice[t].text);
-            }
-            var bid = ++window.__doTextBatchSeq;
-            window.__doBatchMap[bid] = bNodes;
-            notify({ translatePageBatch: { id: bid, texts: bTexts, target: targetLang } });
-          }
-
-          // Automatic in-place photo/comic text translation (tries fast zero-network canvas snapshot first)
           function tryCanvasDataURL(img) {
             try {
-              if (!img.complete || img.naturalWidth < 160 || img.naturalHeight < 120) return null;
+              if (!img.complete || img.naturalWidth < 130 || img.naturalHeight < 95) return null;
               var maxW = 1280;
               var scale = Math.min(1, maxW / img.naturalWidth);
               var cw = Math.max(1, Math.round(img.naturalWidth * scale));
@@ -744,40 +750,83 @@ final class ContentBlockerService {
               if (!ctx) return null;
               ctx.drawImage(img, 0, 0, cw, ch);
               var dataUrl = c.toDataURL('image/jpeg', 0.78);
-              if (dataUrl && dataUrl.length < 680000) return dataUrl;
+              if (dataUrl && dataUrl.length < 700000) return dataUrl;
             } catch(e) {}
             return null;
           }
 
           function queueImage(img) {
             try {
-              if (!window.__doTranslateActive) return;
+              if (!window.__doTranslateActive || !img) return;
               var u = img.currentSrc || img.src || '';
               if (!u || !/^https?:\/\//i.test(u)) return;
               if (window.__doTranslatedImgs.has(u)) return;
+              // Wait until lazy comic image finishes loading instead of dropping it forever!
+              if (!img.complete || img.naturalWidth < 10) {
+                if (!window.__doWaitingImgs.has(img)) {
+                  window.__doWaitingImgs.add(img);
+                  img.addEventListener('load', function() { queueImage(img); }, { once: true });
+                }
+                return;
+              }
               var r = img.getBoundingClientRect();
-              if (r.width < 160 || r.height < 120) return;
+              if (r.width < 130 || r.height < 95) return;
               window.__doTranslatedImgs.add(u);
               var b64 = tryCanvasDataURL(img);
               notify({ translateImageURL: { url: u, target: targetLang, dataURL: b64 || '' } });
             } catch(e) {}
           }
 
-          var allImgs = document.querySelectorAll('img');
-          if (window.IntersectionObserver) {
-            var io = new IntersectionObserver(function(entries) {
-              for (var k = 0; k < entries.length; k++) {
-                if (entries[k].isIntersecting) {
-                  queueImage(entries[k].target);
-                  io.unobserve(entries[k].target);
-                }
+          function scanVisibleImages() {
+            if (!window.__doTranslateActive) return;
+            var vh = window.innerHeight || 844;
+            var imgs = document.querySelectorAll('img');
+            for (var i = 0; i < imgs.length; i++) {
+              var r = imgs[i].getBoundingClientRect();
+              if (r.bottom >= -250 && r.top <= vh + 900) {
+                queueImage(imgs[i]);
               }
-            }, { rootMargin: '600px' });
-            window.__doImgObserver = io;
-            for (var m = 0; m < allImgs.length && m < 80; m++) io.observe(allImgs[m]);
-          } else {
-            for (var m = 0; m < allImgs.length && m < 10; m++) queueImage(allImgs[m]);
+              if (window.__doImgObserver && !imgs[i].__doObserved) {
+                imgs[i].__doObserved = true;
+                window.__doImgObserver.observe(imgs[i]);
+              }
+            }
           }
+
+          if (window.IntersectionObserver) {
+            window.__doImgObserver = new IntersectionObserver(function(entries) {
+              for (var k = 0; k < entries.length; k++) {
+                if (entries[k].isIntersecting) queueImage(entries[k].target);
+              }
+            }, { rootMargin: '900px' });
+          }
+
+          // Continuous scroll + DOM mutation tracking so scrolled comic panels & SPAs translate automatically
+          var scrollTimer = null;
+          window.__doScrollHandler = function() {
+            if (scrollTimer) return;
+            scrollTimer = setTimeout(function() {
+              scrollTimer = null;
+              scanVisibleImages();
+            }, 220);
+          };
+          window.addEventListener('scroll', window.__doScrollHandler, { passive: true });
+
+          if (window.MutationObserver) {
+            var mutTimer = null;
+            window.__doMutObserver = new MutationObserver(function() {
+              if (mutTimer) return;
+              mutTimer = setTimeout(function() {
+                mutTimer = null;
+                scanAndTranslateText(document.body);
+                scanVisibleImages();
+              }, 350);
+            });
+            window.__doMutObserver.observe(document.body || document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'srcset'] });
+          }
+
+          scanAndTranslateText(document.body);
+          scanVisibleImages();
           notify({ pageTranslateState: true });
           return 'started';
         })();
@@ -896,23 +945,6 @@ final class ContentBlockerService {
       document.addEventListener('contextmenu', track, { capture: true, passive: true });
     })();
     """#
-
-    static func forceDarkOLEDUserScriptSource(dimmer: Double) -> String {
-        let clampedDim = max(0.0, min(0.75, dimmer))
-        let brightness = String(format: "%.2f", 1.0 - clampedDim)
-        return """
-        (function() {
-          if (document.getElementById('darkonion-oled-style')) return;
-          var style = document.createElement('style');
-          style.id = 'darkonion-oled-style';
-          style.textContent = `
-            html { background: #000 !important; filter: invert(0.92) hue-rotate(180deg) brightness(\(brightness)) !important; }
-            img, video, picture, canvas, svg, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }
-          `;
-          (document.head || document.documentElement).appendChild(style);
-        })();
-        """
-    }
 
     // Main-frame only login form detection & safe React/Vue-compatible autofill
     static let passwordFormScriptSource: String = """

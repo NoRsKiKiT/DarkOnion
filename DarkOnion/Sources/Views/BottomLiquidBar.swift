@@ -28,7 +28,7 @@ struct BottomLiquidBar: View {
 
     private var displayAddressText: String {
         guard let url = store.activeTab?.url else {
-            return L10n.t("Запрос или .onion", "Search or .onion")
+            return ""
         }
         return url.host?.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression) ?? url.absoluteString
     }

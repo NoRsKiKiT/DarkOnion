@@ -92,7 +92,6 @@ final class BrowserStore: ObservableObject {
     var autoEnterPiPIfPlayingCommand: (() -> Void)?
     var translatePageCommand: ((String) -> Void)?
     var clearSiteDataCommand: ((String) -> Void)?
-    var toggleDarkCSSCommand: ((Bool) -> Void)?
     var applyPageZoomCommand: ((Double) -> Void)?
     var clearFindCommand: (() -> Void)?
     var rescanVideosCommand: (() -> Void)?
@@ -106,7 +105,8 @@ final class BrowserStore: ObservableObject {
     let vaultDataStoreUUID = UUID(uuidString: "D48B0A10-1234-4B9E-8F55-2026DA091000")!
 
     private let tabsKey = "DarkOnion.Tabs.v1"
-    private let favoritesKey = "DarkOnion.Favorites.v1"
+    private let legacyFavoritesKeyV1 = "DarkOnion.Favorites.v1"
+    private let favoritesKey = "DarkOnion.Favorites.v2"
     private let historyKey = "DarkOnion.History.v1"
     private let collectionsKey = "DarkOnion.VaultCollections.v1"
     private let tagsKey = "DarkOnion.VaultTags.v1"
@@ -116,6 +116,14 @@ final class BrowserStore: ObservableObject {
         loadAll()
         if favorites.isEmpty {
             seedDefaultFavorites()
+            if let old = SecureCryptoBox.loadEncrypted([FavoriteItem].self, forKey: legacyFavoritesKeyV1) {
+                let existingURLs = Set(favorites.map(\.urlString))
+                let customs = old.filter { !$0.isSystemPinned && !existingURLs.contains($0.urlString) }
+                if !customs.isEmpty {
+                    favorites.append(contentsOf: customs)
+                    saveFavorites()
+                }
+            }
         }
         if tabs(for: .regular).isEmpty {
             let startTab = TabItem(scope: .regular, title: "DarkOnion", urlString: nil)
@@ -312,6 +320,7 @@ final class BrowserStore: ObservableObject {
                 let replacement = TabItem(scope: .regular, title: "DarkOnion", urlString: nil)
                 tabs.append(replacement)
                 activeTabID = replacement.id
+                showTabsOverview = false
             } else {
                 activeScope = .regular
                 activeTabID = tabs(for: .regular).first?.id
@@ -320,7 +329,15 @@ final class BrowserStore: ObservableObject {
                     tabs.append(replacement)
                     activeTabID = replacement.id
                 }
+                showTabsOverview = false
             }
+            syncActiveAddress()
+        } else if tabs.filter({ $0.scope == tabScope }).isEmpty && tabScope == .regular {
+            let replacement = TabItem(scope: .regular, title: "DarkOnion", urlString: nil)
+            tabs.append(replacement)
+            activeScope = .regular
+            activeTabID = replacement.id
+            showTabsOverview = false
             syncActiveAddress()
         }
         saveTabs()
@@ -331,11 +348,13 @@ final class BrowserStore: ObservableObject {
         let ids = Set(tabs.filter { $0.scope == scope }.map(\.id))
         for id in ids { tabSnapshots.removeValue(forKey: id) }
         tabs.removeAll { $0.scope == scope }
+        MediaNowPlayingService.shared.clear()
         if scope == .regular {
             let fresh = TabItem(scope: .regular, title: "DarkOnion", urlString: nil)
             tabs.append(fresh)
             activeScope = .regular
             activeTabID = fresh.id
+            showTabsOverview = false
         } else if activeScope == scope {
             activeScope = .regular
             activeTabID = tabs(for: .regular).first?.id
@@ -344,6 +363,7 @@ final class BrowserStore: ObservableObject {
                 tabs.append(fresh)
                 activeTabID = fresh.id
             }
+            showTabsOverview = false
         }
         syncActiveAddress()
         saveTabs()

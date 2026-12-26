@@ -171,6 +171,13 @@ struct SettingsView: View {
                                    valueAccent: updateChecker.hasUpdateBadge)
                     }
                     .listRowBackground(rowBg)
+
+                    NavigationLink { aboutAppSubmenu } label: {
+                        compactRow("info.circle.fill", Color(hex: "5E5CE6"),
+                                   L10n.t("О приложении", "About"),
+                                   "V 1.0", showChevron: false)
+                    }
+                    .listRowBackground(rowBg)
                 }
 
                 Section {
@@ -262,7 +269,7 @@ struct SettingsView: View {
             }
             Section(L10n.t("Поиск по умолчанию", "Default Search")) {
                 Picker(L10n.t("Поисковик", "Engine"), selection: $settings.defaultSearchEngine) {
-                    ForEach(SearchEngine.allCases) { eng in Text("\(eng.title) \(eng.isOnion ? "(.onion)" : "")").tag(eng) }
+                    ForEach(SearchEngine.selectableSearchEngines) { eng in Text("\(eng.title) \(eng.isOnion ? "(.onion)" : "")").tag(eng) }
                 }.listRowBackground(rowBg)
             }
             Section(L10n.t("Сеть, Tor и мосты", "Network, Tor & Bridges")) {
@@ -444,8 +451,7 @@ struct SettingsView: View {
                         pref?.blockAutoplay == true ? "Без автовоспроизв." : nil,
                         pref?.adBlockOverride.map { "AdBlock: \($0.title)" },
                         pref?.cookieModeOverride.map { "Cookies: \($0.title)" },
-                        pref?.antiRedirectEnabled == false ? "Редирект вкл" : nil,
-                        pref?.forceDarkCSS == true ? "OLED CSS" : nil
+                        pref?.antiRedirectEnabled == false ? "Редирект вкл" : nil
                     ].compactMap { $0 }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(host).font(ThemePalette.uiFont(14.5, weight: .semibold)).foregroundStyle(textPrimary)
@@ -489,7 +495,6 @@ struct SettingsView: View {
                 .pickerStyle(.segmented)
                 .listRowBackground(rowBg)
                 Toggle(L10n.t("Высококонтрастный текст", "High-contrast text"), isOn: $settings.highContrastText).listRowBackground(rowBg)
-                Toggle(L10n.t("Тёмный OLED CSS на сайтах", "Force dark CSS on sites"), isOn: $settings.forceDarkWebsites).listRowBackground(rowBg)
             }
 
             Section(L10n.t("Цвет акцента", "Accent Color")) {
@@ -699,6 +704,99 @@ struct SettingsView: View {
         }
         .background(bg.ignoresSafeArea())
         .navigationTitle(L10n.t("Обои и стекло", "Wallpapers & Glass"))
+    }
+
+    private var aboutAppSubmenu: some View {
+        let buildCommit = (Bundle.main.object(forInfoDictionaryKey: "DarkOnionBuildCommit") as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let shortCommit = (buildCommit?.isEmpty == false) ? String(buildCommit!.prefix(7)) : "dev"
+
+        return List {
+            Section {
+                VStack(spacing: 12) {
+                    if let uiImg = UIImage(named: "IconPreviewObsidian") {
+                        Image(uiImage: uiImg)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 76, height: 76)
+                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .stroke(Color.primary.opacity(0.12), lineWidth: 0.7)
+                            )
+                    } else {
+                        OnionShieldGlyph(statusColor: settings.accentPalette.color, size: 60, isLight: ThemePalette.isLight, pulsing: false)
+                    }
+                    Text("DarkOnion")
+                        .font(ThemePalette.uiFont(21, weight: .bold))
+                        .foregroundStyle(textPrimary)
+                    Text("V 1.0 • iOS")
+                        .font(.system(size: 12.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(textSecondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .listRowBackground(Color.clear)
+            }
+
+            Section(L10n.t("О ПРОЕКТЕ", "ABOUT")) {
+                Text(L10n.t(
+                    "Сделал Костя, студент. Захотелось нормальный быстрый браузер на iPhone с Tor, блокировщиком рекламы и без лишнего мусора.",
+                    "Made by Kostya, a student. Wanted a fast, clean iPhone browser with built-in Tor, ad blocking, and no extra clutter."
+                ))
+                .font(ThemePalette.uiFont(14.5))
+                .foregroundStyle(textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 2)
+                .listRowBackground(rowBg)
+            }
+
+            Section(L10n.t("СБОРКА И ДВИЖОК", "BUILD & ENGINE")) {
+                aboutInfoRow(L10n.t("Разработчик", "Developer"), L10n.t("Костя (студент)", "Kostya (student)"))
+                aboutInfoRow(L10n.t("Версия", "Version"), "V 1.0")
+                aboutInfoRow(L10n.t("Сборка", "Commit"), shortCommit)
+                aboutInfoRow(L10n.t("Движок", "Engine"), "WKWebView (WebKit)")
+                aboutInfoRow("Tor", "CTor 0.4.9.18")
+            }
+
+            Section(L10n.t("ИСХОДНЫЙ КОД", "SOURCE CODE")) {
+                if let repoURL = URL(string: "https://github.com/NoRsKiKiT/DarkOnion") {
+                    Link(destination: repoURL) {
+                        HStack(spacing: 12) {
+                            TelegramSquircleIcon(symbol: "chevron.left.forwardslash.chevron.right", colors: [Color(hex: "30363D")], size: 28)
+                            Text("GitHub • NoRsKiKiT/DarkOnion")
+                                .font(ThemePalette.uiFont(15))
+                                .foregroundStyle(textPrimary)
+                            Spacer()
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(textSecondary)
+                        }
+                    }
+                    .listRowBackground(rowBg)
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .listSectionSpacing(.compact)
+        .scrollContentBackground(.hidden)
+        .background(bg.ignoresSafeArea())
+        .navigationTitle(L10n.t("О приложении", "About"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func aboutInfoRow(_ title: String, _ value: String) -> some View {
+        HStack {
+            Text(title)
+                .font(ThemePalette.uiFont(15))
+                .foregroundStyle(textPrimary)
+            Spacer(minLength: 10)
+            Text(value)
+                .font(.system(size: 13.5, design: .monospaced))
+                .foregroundStyle(textSecondary)
+                .lineLimit(1)
+        }
+        .listRowBackground(rowBg)
     }
 }
 

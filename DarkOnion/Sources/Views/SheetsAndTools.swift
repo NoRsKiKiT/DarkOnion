@@ -74,7 +74,7 @@ struct AddressEditorOverlay: View {
                 // Quick Search Engine Chips (including Google + Tor engines)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach(SearchEngine.allCases) { engine in
+                        ForEach(SearchEngine.selectableSearchEngines) { engine in
                             Button {
                                 Haptics.selection()
                                 let q = store.addressInput.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -98,27 +98,6 @@ struct AddressEditorOverlay: View {
                             }
                             .buttonStyle(LiquidPressStyle())
                         }
-                    }
-                }
-
-                // Quick Browser Actions (New Tab, Close Tab, Clear Cache — zero clipboard access!)
-                HStack(spacing: 8) {
-                    addressQuickChip(L10n.t("Новая вкладка", "New Tab"), "plus.square") {
-                        store.isEditingAddress = false
-                        store.newTab(scope: store.activeScope, url: nil, makeActive: true)
-                    }
-                    if store.activeTab != nil {
-                        addressQuickChip(L10n.t("Закрыть вкладку", "Close Tab"), "xmark.square") {
-                            store.isEditingAddress = false
-                            if let active = store.activeTab {
-                                store.closeTab(active)
-                            }
-                        }
-                    }
-                    addressQuickChip(L10n.t("Очистить кэш", "Clear Cache"), "trash") {
-                        store.isEditingAddress = false
-                        store.clearCacheCommand?()
-                        store.showToast(L10n.t("Кэш очищен", "Cache cleared"), symbol: "sparkles", style: .success)
                     }
                 }
 
@@ -155,7 +134,7 @@ struct AddressEditorOverlay: View {
                     withAnimation(Motion.snappy()) { store.isEditingAddress = false }
                 }
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.88))
+                .foregroundStyle(primary.opacity(0.88))
                 .padding(.top, 4)
 
                 Spacer()
@@ -163,32 +142,6 @@ struct AddressEditorOverlay: View {
             .padding(.horizontal, 16)
             .padding(.top, 18)
         }
-    }
-
-    private func addressQuickChip(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
-        Button {
-            Haptics.light()
-            action()
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .semibold))
-                Text(title)
-                    .font(ThemePalette.uiFont(11.5, weight: .semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            .foregroundStyle(ThemePalette.primaryText(highContrast: true).opacity(0.9))
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 9)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(ThemePalette.surface(mode: settings.themeMode))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
-            )
-        }
-        .buttonStyle(LiquidPressStyle())
     }
 }
 

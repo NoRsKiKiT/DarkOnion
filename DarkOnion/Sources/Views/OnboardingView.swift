@@ -11,7 +11,6 @@ struct OnboardingView: View {
     @State private var movingForward: Bool = true
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var heroPulse: Bool = false
-    @Namespace private var langNamespace
 
     private var isLight: Bool { settings.themeMode == .light }
     private var primary: Color { ThemePalette.primaryText(highContrast: true) }
@@ -189,36 +188,41 @@ struct OnboardingView: View {
                 .padding(.horizontal, 6)
             }
 
-            // Smooth Fixed-Height Sliding Language Switcher
-            HStack(spacing: 4) {
-                ForEach(AppLanguage.allCases) { lang in
-                    let isSelected = settings.language == lang
-                    Button {
-                        guard settings.language != lang else { return }
-                        Haptics.selection()
-                        withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.30)) {
-                            settings.language = lang
-                        }
-                    } label: {
-                        Text(lang.title)
-                            .font(ThemePalette.uiFont(13.5, weight: isSelected ? .semibold : .medium))
-                            .foregroundStyle(isSelected ? primary : secondary)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: isShort ? 34 : 38)
-                            .background {
-                                if isSelected {
-                                    Capsule()
-                                        .fill(isLight ? Color.white : Color.white.opacity(0.22))
-                                        .shadow(color: Color.black.opacity(isLight ? 0.10 : 0.25), radius: 4, y: 1.5)
-                                        .matchedGeometryEffect(id: "langPill", in: langNamespace)
+            // Silky-smooth zero-jitter sliding language switcher
+            GeometryReader { barGeo in
+                let langs = AppLanguage.allCases
+                let segW = (barGeo.size.width - 8) / CGFloat(max(1, langs.count))
+                let activeIdx = langs.firstIndex(of: settings.language) ?? 0
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(isLight ? Color.white : Color.white.opacity(0.22))
+                        .shadow(color: Color.black.opacity(isLight ? 0.10 : 0.25), radius: 5, y: 2)
+                        .frame(width: max(0, segW), height: isShort ? 34 : 38)
+                        .offset(x: CGFloat(activeIdx) * segW)
+                        .animation(.spring(response: 0.36, dampingFraction: 0.84), value: settings.language)
+
+                    HStack(spacing: 0) {
+                        ForEach(langs) { lang in
+                            let isSelected = settings.language == lang
+                            Button {
+                                guard settings.language != lang else { return }
+                                Haptics.selection()
+                                withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+                                    settings.language = lang
                                 }
+                            } label: {
+                                Text(lang.title)
+                                    .font(ThemePalette.uiFont(13.5, weight: isSelected ? .semibold : .medium))
+                                    .foregroundStyle(isSelected ? primary : secondary)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .contentShape(Capsule())
                             }
-                            .contentShape(Capsule())
+                            .buttonStyle(.plain)
+                        }
                     }
-                    .buttonStyle(.plain)
                 }
+                .padding(4)
             }
-            .padding(4)
             .frame(height: isShort ? 42 : 46)
             .background(Capsule().fill(isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.10)))
             .padding(.horizontal, 28)

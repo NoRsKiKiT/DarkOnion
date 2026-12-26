@@ -129,10 +129,6 @@ struct PerSiteSettingsSheet: View {
                 }
 
                 Section(L10n.t("Отображение", "Display")) {
-                    Toggle(L10n.t("Тёмный OLED CSS", "Force Dark OLED CSS"), isOn: Binding(
-                        get: { pref.forceDarkCSS ?? settings.forceDarkWebsites },
-                        set: { pref.forceDarkCSS = $0 }
-                    )).listRowBackground(rowBg)
                     Toggle(L10n.t("Блокировать автовоспроизведение видео", "Block Video Autoplay"), isOn: Binding(
                         get: { pref.blockAutoplay ?? settings.blockAutoplay },
                         set: { pref.blockAutoplay = $0 }

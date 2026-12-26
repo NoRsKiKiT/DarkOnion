@@ -16,7 +16,6 @@ struct WebViewContainer: UIViewRepresentable {
         let webView = buildWebView(coordinator: context.coordinator)
         context.coordinator.currentTabID = tab.id
         context.coordinator.lastDesktopState = tab.desktopMode
-        context.coordinator.lastDarkCSSState = settings.preference(for: url.host).forceDarkCSS ?? settings.forceDarkWebsites
         context.coordinator.attachHandlers(to: webView)
         if url.isFileURL {
             webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
@@ -45,11 +44,6 @@ struct WebViewContainer: UIViewRepresentable {
             webView.customUserAgent = Self.userAgent(desktop: desktop, randomize: settings.randomizeUserAgent)
             webView.reload()
         }
-        let darkOn = pref.forceDarkCSS ?? settings.forceDarkWebsites
-        if context.coordinator.lastDarkCSSState != darkOn {
-            context.coordinator.lastDarkCSSState = darkOn
-            context.coordinator.applyDarkCSS(on: webView, enabled: darkOn)
-        }
         webView.scrollView.refreshControl?.isEnabled = settings.pullToRefreshEnabled
         if store.boundWebViewID != ObjectIdentifier(webView) {
             context.coordinator.attachHandlers(to: webView)
@@ -76,19 +70,20 @@ struct WebViewContainer: UIViewRepresentable {
         config.allowsPictureInPictureMediaPlayback = true
 
         let dataStore: WKWebsiteDataStore
-        switch tab.scope {
-        case .incognito: dataStore = WKWebsiteDataStore.nonPersistent()
-        case .vault:
-            dataStore = settings.vaultPersistCookies
-                ? WKWebsiteDataStore(forIdentifier: store.vaultDataStoreUUID)
-                : WKWebsiteDataStore.nonPersistent()
-        case .regular: dataStore = WKWebsiteDataStore.default()
-        }
-
         if let proxyCfg = tor.activeProxyConfiguration {
+            // Never mutate WKWebsiteDataStore.default().proxyConfigurations:
+            // WebKit ignores updated proxies on pooled clearnet connections.
+            dataStore = WKWebsiteDataStore.nonPersistent()
             dataStore.proxyConfigurations = [proxyCfg]
         } else {
-            dataStore.proxyConfigurations = []
+            switch tab.scope {
+            case .incognito: dataStore = WKWebsiteDataStore.nonPersistent()
+            case .vault:
+                dataStore = settings.vaultPersistCookies
+                    ? WKWebsiteDataStore(forIdentifier: store.vaultDataStoreUUID)
+                    : WKWebsiteDataStore.nonPersistent()
+            case .regular: dataStore = WKWebsiteDataStore.default()
+            }
         }
         config.websiteDataStore = dataStore
 
@@ -97,7 +92,6 @@ struct WebViewContainer: UIViewRepresentable {
         let allowJS = (settings.securityLevel != .paranoid) && pref.allowJavaScript
         let effectiveAdBlock = pref.adBlockOverride ?? settings.adBlockMode
         let effectiveCookie = pref.cookieModeOverride ?? settings.cookieBannerMode
-        let darkOn = pref.forceDarkCSS ?? settings.forceDarkWebsites
         let effectiveAutoplayBlock = pref.blockAutoplay ?? settings.blockAutoplay
         let effectiveZoom = pref.pageZoom ?? settings.defaultPageZoom
         config.mediaTypesRequiringUserActionForPlayback = effectiveAutoplayBlock ? .all : []
@@ -123,9 +117,6 @@ struct WebViewContainer: UIViewRepresentable {
         }
         if settings.offerSavePasswords && tab.scope != .incognito {
             ucc.addUserScript(WKUserScript(source: ContentBlockerService.passwordFormScriptSource, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
-        }
-        if darkOn {
-            ucc.addUserScript(WKUserScript(source: ContentBlockerService.forceDarkOLEDUserScriptSource(dimmer: settings.comicBrightnessDimmer), injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         }
         if effectiveAdBlock != .off {
             if let cached = ContentBlockerService.shared.cachedRuleList(mode: effectiveAdBlock) {
@@ -163,7 +154,7 @@ struct WebViewContainer: UIViewRepresentable {
         webView.customUserAgent = Self.userAgent(desktop: desktop, randomize: settings.randomizeUserAgent)
 
         let imgPress = UILongPressGestureRecognizer(target: coordinator, action: #selector(Coordinator.handleImageLongPress(_:)))
-        imgPress.minimumPressDuration = 0.28
+        imgPress.minimumPressDuration = 0.17
         imgPress.delegate = coordinator
         webView.addGestureRecognizer(imgPress)
 
@@ -186,7 +177,6 @@ struct WebViewContainer: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         var parent: WebViewContainer
         var currentTabID: UUID?
-        var lastDarkCSSState = false
         var lastDesktopState = false
         private var progressObs: NSKeyValueObservation?
         private var titleObs: NSKeyValueObservation?
@@ -274,7 +264,6 @@ struct WebViewContainer: UIViewRepresentable {
             store.goBackCommand = { [weak webView] in webView?.goBack() }
             store.goForwardCommand = { [weak webView] in webView?.goForward() }
             store.navigateCommand = { [weak webView] url in webView?.load(URLRequest(url: url)) }
-            store.toggleDarkCSSCommand = { [weak self, weak webView] on in guard let webView else { return }; self?.applyDarkCSS(on: webView, enabled: on) }
             store.applyPageZoomCommand = { [weak webView] zoom in
                 webView?.pageZoom = CGFloat(max(0.85, min(1.50, zoom)))
             }
@@ -389,14 +378,6 @@ struct WebViewContainer: UIViewRepresentable {
             }
         }
 
-        func applyDarkCSS(on webView: WKWebView, enabled: Bool) {
-            if enabled {
-                webView.evaluateJavaScript(ContentBlockerService.forceDarkOLEDUserScriptSource(dimmer: parent.settings.comicBrightnessDimmer), completionHandler: nil)
-            } else {
-                webView.evaluateJavaScript("var el=document.getElementById('darkonion-oled-style'); if(el) el.remove();", completionHandler: nil)
-            }
-        }
-
         @objc func handlePullToRefresh(_ sender: UIRefreshControl) {
             Task { @MainActor in Haptics.light() }
             parent.store.reloadCommand?()
@@ -418,8 +399,8 @@ struct WebViewContainer: UIViewRepresentable {
                     self.lastTouchedImageURL = nil
                     return
                 }
-                // Short dedupe window so native link context menu still takes priority without sluggish delay
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
+                // Minimal dedupe window so native link menu still wins without perceptible delay
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) {
                     guard Date().timeIntervalSince(self.lastContextMenuAt) > 0.6 else { return }
                     self.presentImageActionSheet(for: imgURL, in: webView, at: pt)
                 }
@@ -656,7 +637,8 @@ struct WebViewContainer: UIViewRepresentable {
                     let isOnionPage = (wv.url?.host?.lowercased().hasSuffix(".onion") == true)
                     let useTor = isOnionPage && self.parent.tor.phase.isConnected
 
-                    let processImage: (UIImage) -> Void = { image in
+                    let processImage: (UIImage) -> Void = { [weak wv] image in
+                        guard wv != nil else { return }
                         Task {
                             let blocks = await ImageOCRService.recognizeBlocks(from: image)
                             guard !blocks.isEmpty else { return }
@@ -683,7 +665,7 @@ struct WebViewContainer: UIViewRepresentable {
                                   let pData = try? JSONSerialization.data(withJSONObject: payload, options: []),
                                   let pJson = String(data: pData, encoding: .utf8) else { return }
                             await MainActor.run {
-                                wv.evaluateJavaScript("window.__doApplyImageOverlay && window.__doApplyImageOverlay(\(urlJson)[0], \(pJson));", completionHandler: nil)
+                                wv?.evaluateJavaScript("window.__doApplyImageOverlay && window.__doApplyImageOverlay(\(urlJson)[0], \(pJson));", completionHandler: nil)
                             }
                         }
                     }
@@ -811,8 +793,6 @@ struct WebViewContainer: UIViewRepresentable {
                     self.parent.store.updateTabMeta(tabID: tabID, url: webView.url, title: webView.title)
                 }
                 let pref = self.parent.settings.preference(for: webView.url?.host)
-                let darkOn = pref.forceDarkCSS ?? self.parent.settings.forceDarkWebsites
-                if darkOn { self.applyDarkCSS(on: webView, enabled: true) }
                 if pref.autoTranslateRU {
                     let lang = self.parent.settings.language == .en ? "en" : "ru"
                     webView.evaluateJavaScript(ContentBlockerService.livePageTranslateScriptSource(target: lang), completionHandler: nil)
@@ -842,6 +822,128 @@ struct WebViewContainer: UIViewRepresentable {
                     }
                 }
             }
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            renderErrorPage(in: webView, error: error)
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            renderErrorPage(in: webView, error: error)
+        }
+
+        private func renderErrorPage(in webView: WKWebView, error: Error) {
+            let nsErr = error as NSError
+            if nsErr.code == NSURLErrorCancelled { return }
+            if nsErr.domain == "WebKitErrorDomain" && (nsErr.code == 102 || nsErr.code == 204) { return }
+            let rawURL = (nsErr.userInfo[NSURLErrorFailingURLStringErrorKey] as? String)
+                ?? (nsErr.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.absoluteString
+                ?? webView.url?.absoluteString
+                ?? parent.url.absoluteString
+            guard let failingURL = URL(string: rawURL),
+                  let scheme = failingURL.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https" else { return }
+
+            let host = failingURL.host ?? rawURL
+            let isOnion = host.lowercased().hasSuffix(".onion")
+            let isLight = ThemePalette.isLight
+            let bg = isLight ? "#F5F5F7" : (parent.settings.pureOLEDBlack ? "#000000" : "#111114")
+            let cardBg = isLight ? "#FFFFFF" : (parent.settings.pureOLEDBlack ? "#0E0E10" : "#1C1C1F")
+            let fg = isLight ? "#111114" : "#F5F5F7"
+            let muted = isLight ? "#6E6E73" : "#98989D"
+            let border = isLight ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.10)"
+            let accent = parent.tor.phase.isConnected ? "#7C5CFF" : "#0A84FF"
+
+            let esc: (String) -> String = { s in
+                s.replacingOccurrences(of: "&", with: "&amp;")
+                    .replacingOccurrences(of: "<", with: "&lt;")
+                    .replacingOccurrences(of: ">", with: "&gt;")
+                    .replacingOccurrences(of: "\"", with: "&quot;")
+                    .replacingOccurrences(of: "'", with: "&#39;")
+            }
+
+            let titleText = isOnion
+                ? L10n.t("Не удалось открыть .onion", "Could not open .onion")
+                : L10n.t("Страница не загрузилась", "Page failed to load")
+
+            let hintText: String
+            if isOnion && !parent.tor.phase.isConnected {
+                hintText = L10n.t(
+                    "Чтобы открыть .onion-сайт, включите Tor через значок щита снизу.",
+                    "Turn on Tor via the shield icon below to open .onion sites."
+                )
+            } else if isOnion {
+                hintText = L10n.t(
+                    "Onion-сервис сейчас медлит или недоступен. Откройте щит снизу → «Тест» канала или смените цепочку / мосты.",
+                    "The onion service timed out or is unreachable. Open the shield menu to test the circuit or switch bridges."
+                )
+            } else if parent.tor.phase.isConnected {
+                hintText = L10n.t(
+                    "Канал Tor мог застрять. Попробуйте повторить или сменить цепочку в меню щита.",
+                    "The Tor circuit may have stalled. Try again or rotate the circuit in the shield menu."
+                )
+            } else {
+                hintText = L10n.t(
+                    "Проверьте соединение или адрес сайта и попробуйте ещё раз.",
+                    "Check your connection or the address and try again."
+                )
+            }
+
+            let retryLabel = L10n.t("Повторить", "Try Again")
+            let html = """
+            <!doctype html>
+            <html lang="ru">
+            <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+            <title>\(esc(host))</title>
+            <style>
+              * { box-sizing: border-box; }
+              body {
+                margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+                padding: 24px 20px 110px; background: \(bg); color: \(fg);
+                font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+              }
+              .card {
+                width: 100%; max-width: 380px; background: \(cardBg); border: 1px solid \(border);
+                border-radius: 22px; padding: 24px 22px; text-align: center;
+              }
+              .badge {
+                width: 48px; height: 48px; border-radius: 14px; margin: 0 auto 14px;
+                display: flex; align-items: center; justify-content: center;
+                background: \(isOnion ? "rgba(124,92,255,0.16)" : "rgba(255,69,58,0.14)");
+                color: \(isOnion ? "#8B70FF" : "#FF453A"); font-size: 22px; font-weight: 700;
+              }
+              h1 { margin: 0 0 6px; font-size: 19px; font-weight: 700; letter-spacing: -0.3px; }
+              .host {
+                margin: 0 0 12px; font-size: 13px; color: \(muted);
+                word-break: break-all; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+              }
+              .hint { margin: 0 0 12px; font-size: 14.5px; line-height: 1.42; color: \(fg); opacity: 0.9; }
+              .err {
+                margin: 0 0 18px; font-size: 12px; line-height: 1.35; color: \(muted);
+                padding: 9px 11px; border-radius: 12px; background: \(isLight ? "rgba(0,0,0,0.04)" : "rgba(255,255,255,0.05)");
+              }
+              a.btn {
+                display: inline-block; width: 100%; padding: 13px 16px; border-radius: 14px;
+                background: \(accent); color: #fff; text-decoration: none;
+                font-size: 15.5px; font-weight: 600;
+              }
+            </style>
+            </head>
+            <body>
+              <div class="card">
+                <div class="badge">\(isOnion ? "🧅" : "!")</div>
+                <h1>\(esc(titleText))</h1>
+                <div class="host">\(esc(host))</div>
+                <p class="hint">\(esc(hintText))</p>
+                <div class="err">\(esc(nsErr.localizedDescription)) (\(nsErr.code))</div>
+                <a class="btn" href="\(esc(failingURL.absoluteString))">\(esc(retryLabel))</a>
+              </div>
+            </body>
+            </html>
+            """
+            webView.loadHTMLString(html, baseURL: failingURL)
         }
 
         // Strict Anti-Redirect on popup windows (stops new ad tabs when turning comic pages!)

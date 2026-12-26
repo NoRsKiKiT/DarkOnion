@@ -449,21 +449,113 @@ struct FavoriteBrandIcon: View {
     var body: some View {
         let mode = settings.themeMode
         let isLight = mode == .light
-        let corner = size * 0.23
-        let subtleBorder: Color = switch mode {
-        case .light: Color.black.opacity(0.07)
-        case .dark: Color.white.opacity(0.09)
-        case .oled: Color.white.opacity(0.10)
-        }
+        let corner = size * 0.24
         Group {
             switch item.engineKey {
+            case SearchEngine.torch.rawValue:
+                richTile(
+                    colors: [Color(hex: "FF9F1C"), Color(hex: "FF4D1C"), Color(hex: "A8182E")],
+                    corner: corner
+                ) {
+                    ZStack {
+                        Image(systemName: "flame.fill")
+                            .font(.system(size: size * 0.50, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .shadow(color: Color(hex: "5C0A0A").opacity(0.35), radius: 3, y: 2)
+                        Image(systemName: "flame.fill")
+                            .font(.system(size: size * 0.26, weight: .bold))
+                            .foregroundStyle(Color(hex: "FFE066"))
+                            .offset(y: size * 0.085)
+                    }
+                }
+            case SearchEngine.ahmia.rawValue:
+                richTile(
+                    colors: [Color(hex: "3B82F6"), Color(hex: "1E3A8A"), Color(hex: "0F172A")],
+                    corner: corner
+                ) {
+                    Canvas { ctx, s in
+                        let c = CGPoint(x: s.width / 2, y: s.height / 2)
+                        let r1 = min(s.width, s.height) * 0.31
+                        let r2 = r1 * 0.60
+                        ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r1, y: c.y - r1, width: r1 * 2, height: r1 * 2)),
+                                   with: .color(.white.opacity(0.92)), lineWidth: max(2.2, size * 0.044))
+                        ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r2, y: c.y - r2, width: r2 * 2, height: r2 * 2)),
+                                   with: .color(Color(hex: "93C5FD").opacity(0.85)), lineWidth: max(1.8, size * 0.036))
+                        let core = size * 0.14
+                        ctx.fill(Path(ellipseIn: CGRect(x: c.x - core / 2, y: c.y - core / 2, width: core, height: core)),
+                                 with: .color(.white))
+                        let ping = size * 0.12
+                        ctx.fill(Path(ellipseIn: CGRect(x: c.x + r1 * 0.68 - ping / 2, y: c.y - r1 * 0.68 - ping / 2, width: ping, height: ping)),
+                                 with: .color(Color(hex: "34D399")))
+                    }
+                    .frame(width: size, height: size)
+                }
+            case SearchEngine.haystak.rawValue:
+                richTile(
+                    colors: [Color(hex: "10B981"), Color(hex: "047857"), Color(hex: "064E3B")],
+                    corner: corner
+                ) {
+                    Image(systemName: "square.stack.3d.up.fill")
+                        .font(.system(size: size * 0.45, weight: .semibold))
+                        .foregroundStyle(
+                            LinearGradient(colors: [.white, Color(hex: "D1FAE5")], startPoint: .top, endPoint: .bottom)
+                        )
+                        .shadow(color: .black.opacity(0.28), radius: 3, y: 2)
+                }
+            case SearchEngine.youtube.rawValue:
+                richTile(
+                    colors: [Color(hex: "FF1A35"), Color(hex: "D90429"), Color(hex: "9E001A")],
+                    corner: corner
+                ) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: size * 0.12, style: .continuous)
+                            .fill(Color.white)
+                            .frame(width: size * 0.62, height: size * 0.44)
+                            .shadow(color: .black.opacity(0.24), radius: 3, y: 1.5)
+                        Image(systemName: "play.fill")
+                            .font(.system(size: size * 0.21, weight: .bold))
+                            .foregroundStyle(Color(hex: "E1062C"))
+                            .offset(x: size * 0.015)
+                    }
+                }
+            case SearchEngine.apple.rawValue:
+                richTile(
+                    colors: isLight
+                        ? [Color(hex: "FFFFFF"), Color(hex: "E9EAEE"), Color(hex: "D7D9DF")]
+                        : [Color(hex: "3A3A40"), Color(hex: "1D1D22"), Color(hex: "0D0D10")],
+                    corner: corner,
+                    rimColor: isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.22)
+                ) {
+                    Image(systemName: "applelogo")
+                        .font(.system(size: size * 0.48, weight: .medium))
+                        .foregroundStyle(
+                            isLight
+                                ? LinearGradient(colors: [Color(hex: "111114"), Color(hex: "3A3A3E")], startPoint: .top, endPoint: .bottom)
+                                : LinearGradient(colors: [.white, Color(hex: "D1D1D6")], startPoint: .top, endPoint: .bottom)
+                        )
+                        .offset(y: -size * 0.018)
+                }
+            case SearchEngine.wikipedia.rawValue:
+                richTile(
+                    colors: [Color(hex: "F9FAFB"), Color(hex: "E5E7EB"), Color(hex: "CBD5E1")],
+                    corner: corner,
+                    rimColor: Color.black.opacity(0.10)
+                ) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: corner * 0.72, style: .continuous)
+                            .strokeBorder(Color(hex: "64748B").opacity(0.22), lineWidth: 1)
+                            .padding(size * 0.11)
+                        Text("W")
+                            .font(.system(size: size * 0.50, weight: .medium, design: .serif))
+                            .foregroundStyle(Color(hex: "111827"))
+                            .shadow(color: .white.opacity(0.8), radius: 0, y: 1)
+                    }
+                }
             case SearchEngine.duckDuckGoOnion.rawValue:
-                let tileFill: Color = mode == .oled ? Color(hex: "1B1412") : Color(hex: mode == .light ? "E05A33" : "DE5833")
-                let duckColor: Color = mode == .oled ? Color(hex: "FF784E") : .white
-                let beakColor: Color = mode == .oled ? Color(hex: "FFD166") : Color(hex: "F6C244")
-                let eyeColor: Color = mode == .oled ? Color(hex: "1B1412") : tileFill
-                let border: Color = mode == .oled ? Color(hex: "FF784E").opacity(0.20) : .clear
-                flatTile(fill: tileFill, corner: corner, border: border) {
+                richTile(
+                    colors: [Color(hex: "FF784E"), Color(hex: "DE5833"), Color(hex: "B83B1D")],
+                    corner: corner
+                ) {
                     Canvas { ctx, s in
                         let w = s.width, h = s.height
                         var duck = Path()
@@ -472,97 +564,71 @@ struct FavoriteBrandIcon: View {
                         duck.addCurve(to: CGPoint(x: w * 0.65, y: h * 0.43), control1: CGPoint(x: w * 0.62, y: h * 0.28), control2: CGPoint(x: w * 0.66, y: h * 0.36))
                         duck.addCurve(to: CGPoint(x: w * 0.59, y: h * 0.70), control1: CGPoint(x: w * 0.58, y: h * 0.49), control2: CGPoint(x: w * 0.60, y: h * 0.60))
                         duck.closeSubpath()
-                        ctx.fill(duck, with: .color(duckColor))
+                        ctx.fill(duck, with: .color(.white))
                         var beak = Path()
                         beak.move(to: CGPoint(x: w * 0.60, y: h * 0.40))
                         beak.addLine(to: CGPoint(x: w * 0.77, y: h * 0.43))
                         beak.addCurve(to: CGPoint(x: w * 0.59, y: h * 0.48), control1: CGPoint(x: w * 0.75, y: h * 0.49), control2: CGPoint(x: w * 0.64, y: h * 0.49))
                         beak.closeSubpath()
-                        ctx.fill(beak, with: .color(beakColor))
-                        ctx.fill(Path(ellipseIn: CGRect(x: w * 0.51, y: h * 0.355, width: w * 0.055, height: w * 0.055)), with: .color(eyeColor))
+                        ctx.fill(beak, with: .color(Color(hex: "FFD166")))
+                        ctx.fill(Path(ellipseIn: CGRect(x: w * 0.51, y: h * 0.355, width: w * 0.055, height: w * 0.055)), with: .color(Color(hex: "1C1C1E")))
                     }
                     .frame(width: size, height: size)
-                }
-            case SearchEngine.torch.rawValue:
-                let fill: Color = switch mode { case .light: .white; case .dark: Color(hex: "222228"); case .oled: Color(hex: "121214") }
-                let fg: Color = mode == .light ? Color(hex: "1C1C1E") : Color(hex: "F2F2F7")
-                flatTile(fill: fill, corner: corner, border: subtleBorder) {
-                    Image(systemName: "flame")
-                        .font(.system(size: size * 0.43, weight: .regular))
-                        .foregroundStyle(fg)
-                }
-            case SearchEngine.ahmia.rawValue:
-                let fill: Color = switch mode { case .light: Color(hex: "ECF1F7"); case .dark: Color(hex: "233346"); case .oled: Color(hex: "111A24") }
-                let ring1: Color = switch mode { case .light: Color(hex: "1E3A5F"); case .dark: .white.opacity(0.90); case .oled: Color(hex: "93C5FD") }
-                let ring2: Color = switch mode { case .light: Color(hex: "5C7694"); case .dark: .white.opacity(0.50); case .oled: Color(hex: "60A5FA").opacity(0.55) }
-                let dot: Color = mode == .light ? Color(hex: "007AFF") : Color(hex: "64D2FF")
-                flatTile(fill: fill, corner: corner, border: mode == .oled ? Color(hex: "60A5FA").opacity(0.18) : subtleBorder) {
-                    Canvas { ctx, s in
-                        let c = CGPoint(x: s.width / 2, y: s.height / 2)
-                        let r = min(s.width, s.height) * 0.30
-                        ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)), with: .color(ring1), lineWidth: max(1.3, size * 0.028))
-                        let r2 = r * 0.56
-                        ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r2, y: c.y - r2, width: r2 * 2, height: r2 * 2)), with: .color(ring2), lineWidth: max(1.1, size * 0.024))
-                        ctx.fill(Path(ellipseIn: CGRect(x: c.x + r * 0.58 - 2.6, y: c.y - r * 0.58 - 2.6, width: 5.2, height: 5.2)), with: .color(dot))
-                    }
-                    .frame(width: size, height: size)
-                }
-            case SearchEngine.haystak.rawValue:
-                let fill: Color = switch mode { case .light: Color(hex: "F2F2F7"); case .dark: Color(hex: "2A2A31"); case .oled: Color(hex: "141417") }
-                let fg: Color = mode == .light ? Color(hex: "2C2C2E") : Color(hex: "E5E5EA")
-                flatTile(fill: fill, corner: corner, border: subtleBorder) {
-                    Image(systemName: "square.stack.3d.up")
-                        .font(.system(size: size * 0.41, weight: .regular))
-                        .foregroundStyle(fg)
                 }
             case SearchEngine.brave.rawValue:
-                let fill: Color = switch mode { case .light: Color(hex: "FCECEC"); case .dark: Color(hex: "421F25"); case .oled: Color(hex: "201013") }
-                let fg: Color = switch mode { case .light: Color(hex: "9F1D2B"); case .dark: Color(hex: "F5D0D4"); case .oled: Color(hex: "F87171") }
-                flatTile(fill: fill, corner: corner, border: mode == .oled ? Color(hex: "F87171").opacity(0.18) : subtleBorder) {
-                    Image(systemName: "shield")
-                        .font(.system(size: size * 0.42, weight: .regular))
-                        .foregroundStyle(fg)
-                }
-            case SearchEngine.wikipedia.rawValue:
-                let fill: Color = switch mode { case .light: .white; case .dark: Color(hex: "38383E"); case .oled: Color(hex: "161618") }
-                let fg: Color = mode == .light ? Color(hex: "1C1C1E") : .white
-                flatTile(fill: fill, corner: corner, border: subtleBorder) {
-                    Text("W")
-                        .font(.system(size: size * 0.48, weight: .regular, design: .serif))
-                        .foregroundStyle(fg)
+                richTile(
+                    colors: [Color(hex: "FF5F45"), Color(hex: "E11D48"), Color(hex: "881337")],
+                    corner: corner
+                ) {
+                    Image(systemName: "shield.fill")
+                        .font(.system(size: size * 0.46, weight: .semibold))
+                        .foregroundStyle(.white)
                 }
             default:
                 let base = Color(hex: item.accentHex)
-                let fill: Color = mode == .oled ? Color(hex: "18181C") : base
-                let fg: Color = mode == .oled ? base : .white
-                let bdr: Color = mode == .oled ? base.opacity(0.24) : .clear
-                flatTile(fill: fill, corner: corner, border: bdr) {
+                richTile(colors: [base.opacity(0.95), base, Color.black.opacity(0.55)], corner: corner) {
                     if item.iconSymbol == "globe" {
                         let initial = String(item.title.trimmingCharacters(in: .whitespaces).prefix(1)).uppercased()
                         Text(initial.isEmpty ? "D" : initial)
-                            .font(.system(size: size * 0.44, weight: .semibold, design: .rounded))
-                            .foregroundStyle(fg)
+                            .font(.system(size: size * 0.45, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
                     } else {
                         Image(systemName: item.iconSymbol)
-                            .font(.system(size: size * 0.40, weight: .medium))
-                            .foregroundStyle(fg)
+                            .font(.system(size: size * 0.42, weight: .semibold))
+                            .foregroundStyle(.white)
                     }
                 }
             }
         }
-        .shadow(color: .black.opacity(isLight ? 0.08 : (mode == .dark ? 0.22 : 0.0)), radius: isLight ? 6 : 4, x: 0, y: 2)
-        .animation(.easeOut(duration: 0.2), value: mode)
+        .shadow(color: .black.opacity(isLight ? 0.14 : 0.40), radius: isLight ? 7 : 8, x: 0, y: 4)
+        .animation(Motion.snappy(), value: mode)
     }
 
-    private func flatTile<Content: View>(fill: Color, corner: CGFloat, border: Color, @ViewBuilder content: () -> Content) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: corner, style: .continuous)
-                .fill(fill)
+    private func richTile<Content: View>(
+        colors: [Color],
+        corner: CGFloat,
+        rimColor: Color = Color.white.opacity(0.28),
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+        return ZStack {
+            shape.fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+            // Soft top iOS icon sheen (authentic depth, not muddy glass)
+            shape.fill(
+                LinearGradient(
+                    colors: [Color.white.opacity(0.28), Color.white.opacity(0.04), .clear],
+                    startPoint: .top,
+                    endPoint: .center
+                )
+            )
             content()
-            RoundedRectangle(cornerRadius: corner, style: .continuous)
-                .strokeBorder(border, lineWidth: 0.6)
+            shape.strokeBorder(
+                LinearGradient(colors: [rimColor, rimColor.opacity(0.18), Color.black.opacity(0.18)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                lineWidth: 0.75
+            )
         }
         .frame(width: size, height: size)
+        .clipShape(shape)
     }
 }
 

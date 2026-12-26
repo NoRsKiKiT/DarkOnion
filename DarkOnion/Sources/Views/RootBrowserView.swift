@@ -31,7 +31,7 @@ struct RootBrowserView: View {
                         .id("\(tab.id.uuidString)-\(tor.proxyGeneration.uuidString)")
                         .ignoresSafeArea(edges: .bottom)
                         .overlay {
-                            if settings.comicBrightnessDimmer > 0.01 && !settings.forceDarkWebsites {
+                            if settings.comicBrightnessDimmer > 0.01 {
                                 Color.black.opacity(settings.comicBrightnessDimmer)
                                     .allowsHitTesting(false)
                                     .ignoresSafeArea()
@@ -386,10 +386,9 @@ struct RootBrowserView: View {
         let divColor: Color = isLight ? Color.black.opacity(0.09) : Color.white.opacity(0.14)
         let hasWebPage = store.activeTab?.url != nil
         let statusColor: Color = tor.phase.isConnected ? ThemePalette.online : (tor.phase.isConnecting ? ThemePalette.warning : (tor.phase.isErrorColor ? ThemePalette.danger : subFg))
-        let maxMenuH = max(260, metrics.height - metrics.bottomBarCapsuleHeight - metrics.bottomBarPaddingBottom - 110)
-        let menuShape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        let menuShape = RoundedRectangle(cornerRadius: 22, style: .continuous)
 
-        let menuContent = VStack(alignment: .leading, spacing: 0) {
+        return VStack(alignment: .leading, spacing: 0) {
             // Section 1: Tor Network
             shieldMenuRow(
                 symbol: "power",
@@ -421,22 +420,10 @@ struct RootBrowserView: View {
                 }
             }
 
-            // Section 2: Page Tools (Safari-style Translate + Read Later + Offline + Find + Reader)
+            // Section 2: Page Tools (Translate lives strictly in right `…` menu!)
             if hasWebPage {
                 Divider().background(divColor).padding(.horizontal, 14).padding(.vertical, 3)
 
-                shieldMenuRow(
-                    symbol: "translate",
-                    title: store.isPageTranslated
-                        ? L10n.t("Показать оригинал", "Show Original")
-                        : L10n.t("Перевести на русский", "Translate Page"),
-                    trailingDot: store.isPageTranslated ? ThemePalette.online : nil,
-                    fg: fg
-                ) {
-                    closeShieldMenu()
-                    let lang = settings.language == .en ? "en" : "ru"
-                    store.translatePageCommand?(lang)
-                }
                 shieldMenuRow(
                     symbol: store.isCurrentPageInReadingList ? "bookmark.fill" : "bookmark",
                     title: store.isCurrentPageInReadingList
@@ -507,16 +494,6 @@ struct RootBrowserView: View {
                 closeShieldMenu()
                 store.reloadCommand?()
             }
-            shieldMenuRow(
-                symbol: settings.forceDarkWebsites ? "moon.fill" : "moon",
-                title: L10n.t("Тёмный OLED CSS", "Force Dark OLED"),
-                trailingToggleOn: settings.forceDarkWebsites,
-                fg: fg
-            ) {
-                settings.forceDarkWebsites.toggle()
-                store.toggleDarkCSSCommand?(settings.forceDarkWebsites)
-                closeShieldMenu()
-            }
 
             // Section 4: Settings & Security
             Divider().background(divColor).padding(.horizontal, 14).padding(.vertical, 3)
@@ -548,29 +525,22 @@ struct RootBrowserView: View {
                 store.showSettings = true
             }
         }
-        .padding(.vertical, 6)
-
-        return ViewThatFits(in: .vertical) {
-            menuContent
-            ScrollView(.vertical, showsIndicators: false) {
-                menuContent
-            }
-        }
-        .frame(width: min(286, metrics.width - 44))
-        .frame(maxHeight: maxMenuH, alignment: .bottom)
+        .padding(.vertical, 7)
+        .frame(width: min(276, metrics.width - 48))
+        .fixedSize(horizontal: false, vertical: true)
         .background {
             LiquidGlassBackground(
                 shape: menuShape,
-                tintOpacity: max(0.32, settings.glassOpacity * 0.62),
+                tintOpacity: max(0.46, settings.glassOpacity * 0.78),
                 interactive: false,
-                specularStrength: 1.15
+                specularStrength: 1.05
             )
             .overlay {
                 menuShape.fill(
                     LinearGradient(
                         colors: isLight
-                            ? [Color.white.opacity(0.30), Color.white.opacity(0.06), Color.white.opacity(0.18)]
-                            : [Color.white.opacity(0.14), Color.white.opacity(0.02), Color.white.opacity(0.06)],
+                            ? [Color.white.opacity(0.32), Color.white.opacity(0.08)]
+                            : [Color.white.opacity(0.12), Color.black.opacity(0.10)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
@@ -578,7 +548,7 @@ struct RootBrowserView: View {
             }
             .clipShape(menuShape)
         }
-        .shadow(color: .black.opacity(isLight ? 0.18 : 0.55), radius: 28, y: 12)
+        .shadow(color: .black.opacity(isLight ? 0.16 : 0.48), radius: 24, y: 10)
     }
 
     private func shieldMenuRow(

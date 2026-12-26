@@ -1,15 +1,16 @@
 import Foundation
 
-/// High-speed persistent translation engine (keep-alive HTTP/2 + POST batching + concurrent chunks)
-/// powering Safari-like whole-page + automatic in-place image translation.
+/// High-speed Chrome-protocol batch translator (`translate_a/t?client=dict-chrome-ex`):
+/// maps every input string 1-to-1 as a JSON array with zero delimiter mangling,
+/// keep-alive HTTP/2 sessions, and parallel chunk workers for instant Safari-like translation.
 actor LiveTranslationService {
     static let shared = LiveTranslationService()
 
     private var cache: [String: String] = [:]
     private let directSession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 6.5
-        cfg.timeoutIntervalForResource = 10
+        cfg.timeoutIntervalForRequest = 6.0
+        cfg.timeoutIntervalForResource = 10.0
         cfg.httpMaximumConnectionsPerHost = 6
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: cfg)
@@ -38,8 +39,8 @@ actor LiveTranslationService {
         guard !pendingTexts.isEmpty else { return output }
 
         let session = await activeSession(useTor: useTor)
-        let chunks = Self.buildChunks(indices: pendingIndices, texts: pendingTexts, maxItems: 36, maxChars: 3400)
-        let maxConcurrent = useTor ? 2 : 4
+        let chunks = Self.buildChunks(indices: pendingIndices, texts: pendingTexts, maxItems: 42, maxChars: 4200)
+        let maxConcurrent = useTor ? 2 : 5
 
         await withTaskGroup(of: [(Int, String, String)].self) { group in
             var iterator = chunks.makeIterator()
@@ -64,8 +65,7 @@ actor LiveTranslationService {
             }
         }
 
-        // Prevent unbounded memory growth across long sessions
-        if cache.count > 4000 {
+        if cache.count > 6000 {
             cache.removeAll(keepingCapacity: true)
         }
         return output
@@ -82,7 +82,7 @@ actor LiveTranslationService {
         var curTxt: [String] = []
         var curLen = 0
         for (idx, txt) in zip(indices, texts) {
-            let addLen = txt.count + 14
+            let addLen = txt.utf8.count + 4
             if !curTxt.isEmpty && (curTxt.count >= maxItems || curLen + addLen > maxChars) {
                 result.append(TextChunk(indices: curIdx, texts: curTxt))
                 curIdx = []
@@ -100,29 +100,25 @@ actor LiveTranslationService {
     }
 
     private func translateChunk(_ chunk: TextChunk, target: String, session: URLSession) async -> [(Int, String, String)] {
-        let marker = "\n[[[DO]]]\n"
-        let joined = chunk.texts.joined(separator: marker)
-
-        if let gResult = await fetchGoogleTranslatePOST(text: joined, target: target, session: session) {
-            let parts = gResult.components(separatedBy: "[[[DO]]]")
-            if parts.count == chunk.texts.count {
-                var out: [(Int, String, String)] = []
-                out.reserveCapacity(chunk.texts.count)
-                for i in 0..<chunk.texts.count {
-                    let clean = parts[i].trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !clean.isEmpty {
-                        out.append((chunk.indices[i], chunk.texts[i], clean))
-                    }
+        // Primary: Chrome-ex exact JSON array endpoint (zero delimiter corruption!)
+        if let arr = await fetchChromeExBatch(texts: chunk.texts, target: target, session: session),
+           arr.count == chunk.texts.count {
+            var out: [(Int, String, String)] = []
+            out.reserveCapacity(chunk.texts.count)
+            for i in 0..<chunk.texts.count {
+                let clean = arr[i].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !clean.isEmpty {
+                    out.append((chunk.indices[i], chunk.texts[i], clean))
                 }
-                return out
             }
+            return out
         }
 
-        // Fast line-by-line fallback inside the chunk only if delimiter count mismatched
+        // Secondary fallback: gtx single-string per item
         var fallback: [(Int, String, String)] = []
         for i in 0..<chunk.texts.count {
             let orig = chunk.texts[i]
-            var single = await fetchGoogleTranslatePOST(text: orig, target: target, session: session)
+            var single = await fetchGoogleGtxSingle(text: orig, target: target, session: session)
             if single == nil {
                 single = await fetchMyMemory(text: orig, target: target, session: session)
             }
@@ -157,7 +153,7 @@ actor LiveTranslationService {
         }
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 14
-        cfg.timeoutIntervalForResource = 20
+        cfg.timeoutIntervalForResource = 22
         cfg.httpMaximumConnectionsPerHost = 4
         cfg.proxyConfigurations = [proxy]
         let created = URLSession(configuration: cfg)
@@ -166,20 +162,56 @@ actor LiveTranslationService {
         return created
     }
 
-    private func fetchGoogleTranslatePOST(text: String, target: String, session: URLSession) async -> String? {
+    private func fetchChromeExBatch(texts: [String], target: String, session: URLSession) async -> [String]? {
+        guard let url = URL(string: "https://translate.googleapis.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=\(target)") else {
+            return nil
+        }
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        var bodyParts: [String] = []
+        bodyParts.reserveCapacity(texts.count)
+        for t in texts {
+            guard let enc = t.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
+            bodyParts.append("q=\(enc)")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+        req.httpBody = Data(bodyParts.joined(separator: "&").utf8)
+
+        do {
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                  let raw = try JSONSerialization.jsonObject(with: data) as? [Any] else { return nil }
+            var results: [String] = []
+            results.reserveCapacity(raw.count)
+            for elem in raw {
+                if let pair = elem as? [Any], let first = pair.first as? String {
+                    results.append(first)
+                } else if let str = elem as? String {
+                    results.append(str)
+                } else {
+                    results.append("")
+                }
+            }
+            return results
+        } catch {
+            return nil
+        }
+    }
+
+    private func fetchGoogleGtxSingle(text: String, target: String, session: URLSession) async -> String? {
         guard let url = URL(string: "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=\(target)&dt=t") else {
             return nil
         }
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
         guard let encoded = text.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
-
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
-        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
         req.httpBody = Data("q=\(encoded)".utf8)
-
         do {
             let (data, resp) = try await session.data(for: req)
             guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
@@ -187,9 +219,7 @@ actor LiveTranslationService {
                   let sentences = root.first as? [Any] else { return nil }
             var acc = ""
             for s in sentences {
-                if let pair = s as? [Any], let seg = pair.first as? String {
-                    acc += seg
-                }
+                if let pair = s as? [Any], let seg = pair.first as? String { acc += seg }
             }
             return acc.isEmpty ? nil : acc
         } catch {

@@ -177,10 +177,10 @@ struct PasswordManagerView: View {
             Section {
                 Toggle(L10n.t("Предлагать сохранять пароли", "Offer to save passwords"), isOn: $settings.offerSavePasswords)
                     .listRowBackground(rowBg)
+            } footer: {
                 Text(L10n.t("Скопированные пароли автоматически стираются из буфера через 30 секунд и не отправляются на другие устройства.", "Copied passwords auto-clear from clipboard after 30s and stay local to this iPhone."))
                     .font(ThemePalette.uiFont(11.5))
                     .foregroundStyle(textSecondary)
-                    .listRowBackground(Color.clear)
             }
         }
         .listStyle(.insetGrouped)
