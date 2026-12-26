@@ -305,14 +305,6 @@ struct PageMenuSheet: View {
                         dismiss()
                         store.showPerSiteSheet = true
                     }
-                    safariRow(store.isPageTranslated
-                              ? L10n.t("Показать оригинал", "Show Original")
-                              : L10n.t("Перевести на русский", "Translate Page"),
-                              "translate") {
-                        dismiss()
-                        let lang = settings.language == .en ? "en" : "ru"
-                        store.translatePageCommand?(lang)
-                    }
                     safariRow(L10n.t("Сохранить оффлайн", "Save Offline"), "arrow.down.doc") {
                         dismiss()
                         store.saveOfflineArchiveCommand?()

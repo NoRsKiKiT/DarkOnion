@@ -92,6 +92,32 @@ struct TorControlSheet: View {
                     }
                     .listRowBackground(cardBg)
 
+                    Button {
+                        Haptics.medium()
+                        tor.connectWithSnowflake()
+                    } label: {
+                        HStack(spacing: 12) {
+                            TelegramSquircleIcon(symbol: "snowflake", colors: [Color(hex: "38BDF8")], size: 30)
+                            VStack(alignment: .leading, spacing: 1.5) {
+                                Text("Snowflake (WebRTC)")
+                                    .font(ThemePalette.uiFont(15, weight: .regular))
+                                    .foregroundStyle(textPrimary)
+                                Text(L10n.t("Резервный обход как в Onion Browser", "Backup censorship bypass like Onion Browser"))
+                                    .font(ThemePalette.uiFont(11.5))
+                                    .foregroundStyle(textSecondary)
+                            }
+                            Spacer()
+                            if tor.isUsingSnowflake && (tor.phase.isConnected || tor.phase.isConnecting) {
+                                Circle().fill(tor.phase.isConnected ? ThemePalette.online : ThemePalette.warning).frame(width: 8, height: 8)
+                            } else {
+                                Image(systemName: "play.fill")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(Color(hex: "38BDF8"))
+                            }
+                        }
+                    }
+                    .listRowBackground(cardBg)
+
                     if tor.isExternalVPNActive {
                         HStack(spacing: 12) {
                             TelegramSquircleIcon(symbol: "checkmark.shield.fill", colors: [Color(hex: "30B866")], size: 28)
@@ -407,15 +433,15 @@ struct TorControlSheet: View {
     }
 
     private var circuitSectionContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text(L10n.t("Цепочка узлов", "Circuit Hops"))
                     .font(ThemePalette.uiFont(14, weight: .semibold))
                     .foregroundStyle(textPrimary)
                 Spacer()
                 if tor.socksPort > 0 {
-                    Text(":\(tor.socksPort)")
-                        .font(.system(size: 11.5, design: .monospaced))
+                    Text("127.0.0.1:\(tor.socksPort)")
+                        .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(textSecondary)
                 }
             }
@@ -426,26 +452,55 @@ struct TorControlSheet: View {
                     .font(ThemePalette.uiFont(12.5))
                     .foregroundStyle(textSecondary)
             } else {
-                ForEach(Array(tor.circuitHops.enumerated()), id: \.element.id) { idx, hop in
-                    HStack(spacing: 10) {
-                        Text(hop.flagEmoji).font(.system(size: 18))
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("\(hop.role): \(hop.nickname)")
-                                .font(ThemePalette.uiFont(13.5, weight: .medium))
-                                .foregroundStyle(textPrimary)
-                            Text("\(hop.countryName) • \(hop.ip)")
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(textSecondary)
+                // Onion Browser-style visual hop chain bar
+                HStack(spacing: 4) {
+                    circuitPill(L10n.t("Ты", "You"), tint: Color(hex: "0A84FF"))
+                    ForEach(Array(tor.circuitHops.enumerated()), id: \.element.id) { idx, hop in
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(textSecondary.opacity(0.6))
+                        circuitPill(hop.flagEmoji, tint: idx == tor.circuitHops.count - 1 ? Color(hex: "30B866") : Color(hex: "7C5CFF"))
+                    }
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(textSecondary.opacity(0.6))
+                    circuitPill(".onion", tint: Color(hex: "FF9500"))
+                }
+                .padding(.vertical, 2)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(tor.circuitHops.enumerated()), id: \.element.id) { idx, hop in
+                        HStack(spacing: 10) {
+                            Text(hop.flagEmoji).font(.system(size: 18))
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("\(hop.role): \(hop.nickname)")
+                                    .font(ThemePalette.uiFont(13.5, weight: .medium))
+                                    .foregroundStyle(textPrimary)
+                                Text("\(hop.countryName) • \(hop.ip)")
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(textSecondary)
+                            }
+                            Spacer()
+                            Circle()
+                                .fill(idx == 2 ? Color(hex: "30B866") : textSecondary.opacity(0.45))
+                                .frame(width: 6, height: 6)
                         }
-                        Spacer()
-                        Circle()
-                            .fill(idx == 2 ? Color(hex: "30B866") : textSecondary.opacity(0.45))
-                            .frame(width: 6, height: 6)
                     }
                 }
             }
         }
         .padding(.vertical, 3)
+        .animation(Motion.snappy(), value: tor.circuitHops.count)
+    }
+
+    private func circuitPill(_ label: String, tint: Color) -> some View {
+        Text(label)
+            .font(.system(size: 11, weight: .semibold, design: .rounded))
+            .foregroundStyle(label.count <= 2 && label != "Ты" ? textPrimary : tint)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(tint.opacity(isLight ? 0.14 : 0.20)))
+            .overlay(Capsule().strokeBorder(tint.opacity(0.32), lineWidth: 0.6))
     }
 
     private var protectionSummaryRow: some View {

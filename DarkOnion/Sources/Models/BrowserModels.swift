@@ -843,6 +843,35 @@ enum VaultViewStyle: String, CaseIterable, Codable, Identifiable {
     var title: String { self == .grid ? "Плитка" : "Список" }
 }
 
+enum TranslationLanguage: String, CaseIterable, Codable, Identifiable {
+    case ru = "ru"
+    case en = "en"
+    case uk = "uk"
+    case de = "de"
+    case es = "es"
+
+    var id: String { rawValue }
+    var shortCode: String { rawValue.uppercased() }
+    var title: String {
+        switch self {
+        case .ru: return "Русский"
+        case .en: return "English"
+        case .uk: return "Українська"
+        case .de: return "Deutsch"
+        case .es: return "Español"
+        }
+    }
+    var translateActionTitle: String {
+        switch self {
+        case .ru: return "Перевести на русский"
+        case .en: return "Translate to English"
+        case .uk: return "Перекласти українською"
+        case .de: return "Auf Deutsch übersetzen"
+        case .es: return "Traducir al español"
+        }
+    }
+}
+
 enum ToastStyle { case info, success, warning, error }
 
 struct ToastMessage: Identifiable, Equatable {

@@ -251,8 +251,8 @@ struct DeviceMetrics {
 
     var horizontalPadding: CGFloat { isPad ? 36 : (isCompact ? 16 : (isMax ? 24 : 20)) }
     var favoriteColumns: Int { isPad ? 6 : 4 }
-    var favoriteIconSize: CGFloat { isPad ? 68 : (isCompact ? 58 : (isMax ? 66 : 62)) }
-    var favoriteSpacing: CGFloat { isPad ? 24 : (isCompact ? 12 : 16) }
+    var favoriteIconSize: CGFloat { isPad ? 74 : (isCompact ? 62 : (isMax ? 72 : 68)) }
+    var favoriteSpacing: CGFloat { isPad ? 26 : (isCompact ? 12 : 16) }
     var bottomBarButtonSize: CGFloat { isCompact ? 46 : 50 }
     var bottomBarCapsuleHeight: CGFloat { isCompact ? 46 : 50 }
     var bottomBarPaddingBottom: CGFloat { isCompact ? 6 : 8 }
@@ -280,10 +280,10 @@ enum Haptics {
 
 enum Motion {
     static func spring(reduced: Bool = false) -> Animation {
-        reduced ? .easeOut(duration: 0.14) : .spring(response: 0.34, dampingFraction: 0.82, blendDuration: 0.08)
+        reduced ? .easeOut(duration: 0.14) : .spring(response: 0.32, dampingFraction: 0.82, blendDuration: 0.08)
     }
     static func snappy(reduced: Bool = false) -> Animation {
-        reduced ? .easeOut(duration: 0.10) : .spring(response: 0.24, dampingFraction: 0.86)
+        reduced ? .easeOut(duration: 0.10) : .spring(response: 0.23, dampingFraction: 0.86)
     }
 }
 
@@ -294,16 +294,17 @@ struct LiquidGlassBackground<S: InsettableShape>: View {
     let tintOpacity: Double
     let interactive: Bool
     var specularStrength: Double = 1.0
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let light = AppSettings.shared.themeMode == .light
+        let light = colorScheme == .light
         if #available(iOS 26.0, *) {
             let fillColor: Color = light
-                ? Color.white.opacity(max(0.32, tintOpacity * 0.65))
-                : Color.black.opacity(max(0.28, tintOpacity * 0.62))
+                ? Color.white.opacity(max(0.30, tintOpacity * 0.60))
+                : Color.black.opacity(max(0.26, tintOpacity * 0.56))
             let tintColor: Color = light
-                ? Color.white.opacity(interactive ? 0.18 : 0.12)
-                : Color.white.opacity(interactive ? 0.05 : 0.04)
+                ? Color.white.opacity(interactive ? 0.16 : 0.10)
+                : Color.white.opacity(interactive ? 0.05 : 0.03)
             let baseGlass: Glass = interactive ? .regular.tint(tintColor).interactive() : .regular.tint(tintColor)
             shape
                 .fill(fillColor)
@@ -313,72 +314,71 @@ struct LiquidGlassBackground<S: InsettableShape>: View {
             let overlayColor: Color = light
                 ? Color.white.opacity(max(0.45, tintOpacity * 0.78))
                 : Color(hex: "0A0B0E").opacity(max(0.45, tintOpacity))
-            let shadowColor: Color = light ? Color.black.opacity(0.10) : Color.black.opacity(0.55)
+            let shadowColor: Color = light ? Color.black.opacity(0.08) : Color.black.opacity(0.48)
             shape
                 .fill(.ultraThinMaterial)
                 .overlay { shape.fill(overlayColor) }
                 .overlay { specularBorder(light: light) }
-                .shadow(color: shadowColor, radius: 14, x: 0, y: 7)
+                .shadow(color: shadowColor, radius: 12, x: 0, y: 6)
         }
     }
 
     private func specularBorder(light: Bool) -> some View {
         let colors: [Color] = light
             ? [Color.white.opacity(0.85), Color.black.opacity(0.08), Color.white.opacity(0.45)]
-            : [Color.white.opacity(0.28 * specularStrength), Color.white.opacity(0.06), Color.white.opacity(0.18 * specularStrength)]
+            : [Color.white.opacity(0.26 * specularStrength), Color.white.opacity(0.05), Color.white.opacity(0.16 * specularStrength)]
         return shape.strokeBorder(
             LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing),
-            lineWidth: 0.8
+            lineWidth: 0.75
         )
     }
 }
 
-// MARK: - Theme-Adaptive Minimalist iOS / Telegram Settings Icon (Light / Dark / OLED)
+// MARK: - Theme-Adaptive macOS / iOS Squircle Icon (Zero Per-Row Redraw Overhead)
 
 struct TelegramSquircleIcon: View {
     let symbol: String
     let colors: [Color]
-    var size: CGFloat = 30
-    @ObservedObject private var settings = AppSettings.shared
+    var size: CGFloat = 31
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let corner = size * 0.235
+        let corner = size * 0.245
         let base = colors.first ?? Color(hex: "0A84FF")
-        let palette = adaptiveColors(for: base, mode: settings.themeMode)
+        let end = colors.count > 1 ? colors[1] : base.opacity(0.80)
+        let isLight = colorScheme == .light
+        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+
         ZStack {
-            RoundedRectangle(cornerRadius: corner, style: .continuous)
-                .fill(palette.bg)
+            shape.fill(
+                LinearGradient(
+                    colors: isLight ? [base, end] : [base.opacity(0.92), base.opacity(0.62)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+            // Subtle macOS Sequoia top bevel sheen
+            shape.fill(
+                LinearGradient(
+                    colors: [Color.white.opacity(isLight ? 0.28 : 0.20), .clear],
+                    startPoint: .top,
+                    endPoint: .center
+                )
+            )
             Image(systemName: symbol)
-                .font(.system(size: size * 0.50, weight: .medium))
-                .foregroundStyle(palette.fg)
-            if palette.border != .clear {
-                RoundedRectangle(cornerRadius: corner, style: .continuous)
-                    .strokeBorder(palette.border, lineWidth: 0.6)
-            }
+                .font(.system(size: size * 0.49, weight: .semibold))
+                .foregroundStyle(.white)
+            shape.strokeBorder(
+                LinearGradient(
+                    colors: [Color.white.opacity(isLight ? 0.35 : 0.24), Color.black.opacity(0.14)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ),
+                lineWidth: 0.65
+            )
         }
         .frame(width: size, height: size)
-        .animation(.easeOut(duration: 0.2), value: settings.themeMode)
-    }
-
-    private func adaptiveColors(for base: Color, mode: AppThemeMode) -> (bg: Color, fg: Color, border: Color) {
-        let ui = UIColor(base)
-        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        ui.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
-        switch mode {
-        case .light:
-            return (base, .white, .clear)
-        case .dark:
-            let bg = Color(hue: Double(h), saturation: Double(min(1, s * 0.88)), brightness: Double(max(0.32, min(0.76, b * 0.82))))
-            return (bg, Color.white.opacity(0.96), Color.white.opacity(0.08))
-        case .oled:
-            if s < 0.14 {
-                return (Color(hex: "1B1B1F"), Color(hex: "D1D1D6"), Color.white.opacity(0.10))
-            }
-            let bg = Color(hue: Double(h), saturation: Double(min(0.68, s * 0.72)), brightness: 0.19)
-            let fg = Color(hue: Double(h), saturation: Double(min(0.72, s * 0.78)), brightness: 0.98)
-            let bdr = fg.opacity(0.18)
-            return (bg, fg, bdr)
-        }
+        .clipShape(shape)
     }
 }
 
@@ -444,47 +444,46 @@ struct OnionShieldGlyph: View {
 struct FavoriteBrandIcon: View {
     let item: FavoriteItem
     let size: CGFloat
-    @ObservedObject private var settings = AppSettings.shared
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let mode = settings.themeMode
-        let isLight = mode == .light
-        let corner = size * 0.24
+        let isLight = colorScheme == .light
+        let corner = size * 0.225
         Group {
             switch item.engineKey {
             case SearchEngine.torch.rawValue:
                 richTile(
-                    colors: [Color(hex: "FF9F1C"), Color(hex: "FF4D1C"), Color(hex: "A8182E")],
+                    colors: [Color(hex: "FFAD29"), Color(hex: "FF521B"), Color(hex: "9D174D")],
                     corner: corner
                 ) {
                     ZStack {
                         Image(systemName: "flame.fill")
-                            .font(.system(size: size * 0.50, weight: .semibold))
+                            .font(.system(size: size * 0.52, weight: .semibold))
                             .foregroundStyle(.white)
-                            .shadow(color: Color(hex: "5C0A0A").opacity(0.35), radius: 3, y: 2)
+                            .shadow(color: Color(hex: "5C0A0A").opacity(0.32), radius: 3, y: 2)
                         Image(systemName: "flame.fill")
-                            .font(.system(size: size * 0.26, weight: .bold))
-                            .foregroundStyle(Color(hex: "FFE066"))
-                            .offset(y: size * 0.085)
+                            .font(.system(size: size * 0.27, weight: .bold))
+                            .foregroundStyle(Color(hex: "FFE66D"))
+                            .offset(y: size * 0.088)
                     }
                 }
             case SearchEngine.ahmia.rawValue:
                 richTile(
-                    colors: [Color(hex: "3B82F6"), Color(hex: "1E3A8A"), Color(hex: "0F172A")],
+                    colors: [Color(hex: "4F8CFF"), Color(hex: "1D4ED8"), Color(hex: "0F172A")],
                     corner: corner
                 ) {
                     Canvas { ctx, s in
                         let c = CGPoint(x: s.width / 2, y: s.height / 2)
-                        let r1 = min(s.width, s.height) * 0.31
-                        let r2 = r1 * 0.60
+                        let r1 = min(s.width, s.height) * 0.32
+                        let r2 = r1 * 0.58
                         ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r1, y: c.y - r1, width: r1 * 2, height: r1 * 2)),
-                                   with: .color(.white.opacity(0.92)), lineWidth: max(2.2, size * 0.044))
+                                   with: .color(.white.opacity(0.95)), lineWidth: max(2.4, size * 0.046))
                         ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r2, y: c.y - r2, width: r2 * 2, height: r2 * 2)),
-                                   with: .color(Color(hex: "93C5FD").opacity(0.85)), lineWidth: max(1.8, size * 0.036))
-                        let core = size * 0.14
+                                   with: .color(Color(hex: "93C5FD").opacity(0.88)), lineWidth: max(1.9, size * 0.038))
+                        let core = size * 0.145
                         ctx.fill(Path(ellipseIn: CGRect(x: c.x - core / 2, y: c.y - core / 2, width: core, height: core)),
                                  with: .color(.white))
-                        let ping = size * 0.12
+                        let ping = size * 0.125
                         ctx.fill(Path(ellipseIn: CGRect(x: c.x + r1 * 0.68 - ping / 2, y: c.y - r1 * 0.68 - ping / 2, width: ping, height: ping)),
                                  with: .color(Color(hex: "34D399")))
                     }
@@ -492,11 +491,11 @@ struct FavoriteBrandIcon: View {
                 }
             case SearchEngine.haystak.rawValue:
                 richTile(
-                    colors: [Color(hex: "10B981"), Color(hex: "047857"), Color(hex: "064E3B")],
+                    colors: [Color(hex: "22C55E"), Color(hex: "059669"), Color(hex: "064E3B")],
                     corner: corner
                 ) {
                     Image(systemName: "square.stack.3d.up.fill")
-                        .font(.system(size: size * 0.45, weight: .semibold))
+                        .font(.system(size: size * 0.48, weight: .semibold))
                         .foregroundStyle(
                             LinearGradient(colors: [.white, Color(hex: "D1FAE5")], startPoint: .top, endPoint: .bottom)
                         )
@@ -504,16 +503,16 @@ struct FavoriteBrandIcon: View {
                 }
             case SearchEngine.youtube.rawValue:
                 richTile(
-                    colors: [Color(hex: "FF1A35"), Color(hex: "D90429"), Color(hex: "9E001A")],
+                    colors: [Color(hex: "FF2442"), Color(hex: "DC0026"), Color(hex: "9E001A")],
                     corner: corner
                 ) {
                     ZStack {
-                        RoundedRectangle(cornerRadius: size * 0.12, style: .continuous)
+                        RoundedRectangle(cornerRadius: size * 0.125, style: .continuous)
                             .fill(Color.white)
-                            .frame(width: size * 0.62, height: size * 0.44)
-                            .shadow(color: .black.opacity(0.24), radius: 3, y: 1.5)
+                            .frame(width: size * 0.64, height: size * 0.45)
+                            .shadow(color: .black.opacity(0.25), radius: 3, y: 1.5)
                         Image(systemName: "play.fill")
-                            .font(.system(size: size * 0.21, weight: .bold))
+                            .font(.system(size: size * 0.22, weight: .bold))
                             .foregroundStyle(Color(hex: "E1062C"))
                             .offset(x: size * 0.015)
                     }
@@ -521,39 +520,39 @@ struct FavoriteBrandIcon: View {
             case SearchEngine.apple.rawValue:
                 richTile(
                     colors: isLight
-                        ? [Color(hex: "FFFFFF"), Color(hex: "E9EAEE"), Color(hex: "D7D9DF")]
-                        : [Color(hex: "3A3A40"), Color(hex: "1D1D22"), Color(hex: "0D0D10")],
+                        ? [Color(hex: "FFFFFF"), Color(hex: "ECEEF2"), Color(hex: "D5D9E0")]
+                        : [Color(hex: "43434A"), Color(hex: "1E1E24"), Color(hex: "0C0C0F")],
                     corner: corner,
-                    rimColor: isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.22)
+                    rimColor: isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.26)
                 ) {
                     Image(systemName: "applelogo")
-                        .font(.system(size: size * 0.48, weight: .medium))
+                        .font(.system(size: size * 0.50, weight: .medium))
                         .foregroundStyle(
                             isLight
                                 ? LinearGradient(colors: [Color(hex: "111114"), Color(hex: "3A3A3E")], startPoint: .top, endPoint: .bottom)
-                                : LinearGradient(colors: [.white, Color(hex: "D1D1D6")], startPoint: .top, endPoint: .bottom)
+                                : LinearGradient(colors: [.white, Color(hex: "D4D4D8")], startPoint: .top, endPoint: .bottom)
                         )
                         .offset(y: -size * 0.018)
                 }
             case SearchEngine.wikipedia.rawValue:
                 richTile(
-                    colors: [Color(hex: "F9FAFB"), Color(hex: "E5E7EB"), Color(hex: "CBD5E1")],
+                    colors: [Color(hex: "FFFFFF"), Color(hex: "EAECF0"), Color(hex: "CBD5E1")],
                     corner: corner,
                     rimColor: Color.black.opacity(0.10)
                 ) {
                     ZStack {
                         RoundedRectangle(cornerRadius: corner * 0.72, style: .continuous)
-                            .strokeBorder(Color(hex: "64748B").opacity(0.22), lineWidth: 1)
+                            .strokeBorder(Color(hex: "64748B").opacity(0.24), lineWidth: 1)
                             .padding(size * 0.11)
                         Text("W")
-                            .font(.system(size: size * 0.50, weight: .medium, design: .serif))
-                            .foregroundStyle(Color(hex: "111827"))
-                            .shadow(color: .white.opacity(0.8), radius: 0, y: 1)
+                            .font(.system(size: size * 0.52, weight: .medium, design: .serif))
+                            .foregroundStyle(Color(hex: "0F172A"))
+                            .shadow(color: .white.opacity(0.85), radius: 0, y: 1)
                     }
                 }
             case SearchEngine.duckDuckGoOnion.rawValue:
                 richTile(
-                    colors: [Color(hex: "FF784E"), Color(hex: "DE5833"), Color(hex: "B83B1D")],
+                    colors: [Color(hex: "FF7B50"), Color(hex: "DE5833"), Color(hex: "B83B1D")],
                     corner: corner
                 ) {
                     Canvas { ctx, s in
@@ -577,11 +576,11 @@ struct FavoriteBrandIcon: View {
                 }
             case SearchEngine.brave.rawValue:
                 richTile(
-                    colors: [Color(hex: "FF5F45"), Color(hex: "E11D48"), Color(hex: "881337")],
+                    colors: [Color(hex: "FF6348"), Color(hex: "E11D48"), Color(hex: "881337")],
                     corner: corner
                 ) {
                     Image(systemName: "shield.fill")
-                        .font(.system(size: size * 0.46, weight: .semibold))
+                        .font(.system(size: size * 0.48, weight: .semibold))
                         .foregroundStyle(.white)
                 }
             default:
@@ -590,41 +589,39 @@ struct FavoriteBrandIcon: View {
                     if item.iconSymbol == "globe" {
                         let initial = String(item.title.trimmingCharacters(in: .whitespaces).prefix(1)).uppercased()
                         Text(initial.isEmpty ? "D" : initial)
-                            .font(.system(size: size * 0.45, weight: .bold, design: .rounded))
+                            .font(.system(size: size * 0.46, weight: .bold, design: .rounded))
                             .foregroundStyle(.white)
                     } else {
                         Image(systemName: item.iconSymbol)
-                            .font(.system(size: size * 0.42, weight: .semibold))
+                            .font(.system(size: size * 0.44, weight: .semibold))
                             .foregroundStyle(.white)
                     }
                 }
             }
         }
-        .shadow(color: .black.opacity(isLight ? 0.14 : 0.40), radius: isLight ? 7 : 8, x: 0, y: 4)
-        .animation(Motion.snappy(), value: mode)
+        .shadow(color: .black.opacity(isLight ? 0.14 : 0.44), radius: isLight ? 7 : 9, x: 0, y: 4)
     }
 
     private func richTile<Content: View>(
         colors: [Color],
         corner: CGFloat,
-        rimColor: Color = Color.white.opacity(0.28),
+        rimColor: Color = Color.white.opacity(0.32),
         @ViewBuilder content: () -> Content
     ) -> some View {
         let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
         return ZStack {
             shape.fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
-            // Soft top iOS icon sheen (authentic depth, not muddy glass)
             shape.fill(
                 LinearGradient(
-                    colors: [Color.white.opacity(0.28), Color.white.opacity(0.04), .clear],
+                    colors: [Color.white.opacity(0.30), Color.white.opacity(0.05), .clear],
                     startPoint: .top,
                     endPoint: .center
                 )
             )
             content()
             shape.strokeBorder(
-                LinearGradient(colors: [rimColor, rimColor.opacity(0.18), Color.black.opacity(0.18)], startPoint: .topLeading, endPoint: .bottomTrailing),
-                lineWidth: 0.75
+                LinearGradient(colors: [rimColor, rimColor.opacity(0.18), Color.black.opacity(0.20)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                lineWidth: 0.8
             )
         }
         .frame(width: size, height: size)
@@ -714,8 +711,8 @@ struct WallpaperBackdrop: View {
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
-        .animation(.easeOut(duration: 0.16), value: parallax.offset)
         .onAppear { parallax.setEnabled(settings.gyroParallaxEnabled) }
         .onChange(of: settings.gyroParallaxEnabled) { _, on in parallax.setEnabled(on) }
+        .onChange(of: settings.reducedMotionOverride) { _, _ in parallax.setEnabled(settings.gyroParallaxEnabled) }
     }
 }

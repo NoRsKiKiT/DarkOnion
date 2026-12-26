@@ -59,6 +59,10 @@ final class AppSettings: ObservableObject {
     @Published var securityLevel: SecurityLevel { didSet { save(securityLevel.rawValue, "securityLevel") } }
     @Published var confirmExternalApps: Bool { didSet { save(confirmExternalApps, "confirmExternalApps") } }
     @Published var blockPopups: Bool { didSet { save(blockPopups, "blockPopups") } }
+    @Published var blockWebRTC: Bool { didSet { save(blockWebRTC, "blockWebRTC") } }
+    @Published var httpsOnlyClearnet: Bool { didSet { save(httpsOnlyClearnet, "httpsOnlyClearnet") } }
+    @Published var clearDataOnExit: Bool { didSet { save(clearDataOnExit, "clearDataOnExit") } }
+    @Published var translationTarget: TranslationLanguage { didSet { save(translationTarget.rawValue, "translationTarget") } }
     @Published var randomizeUserAgent: Bool { didSet { save(randomizeUserAgent, "randomizeUserAgent") } }
     @Published var saveHistory: Bool { didSet { save(saveHistory, "saveHistory") } }
     @Published var sitePreferences: [String: SitePreference] {
@@ -151,6 +155,10 @@ final class AppSettings: ObservableObject {
             "securityLevel": SecurityLevel.standard.rawValue,
             "confirmExternalApps": true,
             "blockPopups": true,
+            "blockWebRTC": true,
+            "httpsOnlyClearnet": false,
+            "clearDataOnExit": false,
+            "translationTarget": TranslationLanguage.ru.rawValue,
             "randomizeUserAgent": false,
             "saveHistory": true,
             "themeMode": AppThemeMode.oled.rawValue,
@@ -233,6 +241,10 @@ final class AppSettings: ObservableObject {
         securityLevel = SecurityLevel(rawValue: defaults.string(forKey: "securityLevel") ?? "") ?? .standard
         confirmExternalApps = defaults.bool(forKey: "confirmExternalApps")
         blockPopups = defaults.bool(forKey: "blockPopups")
+        blockWebRTC = defaults.bool(forKey: "blockWebRTC")
+        httpsOnlyClearnet = defaults.bool(forKey: "httpsOnlyClearnet")
+        clearDataOnExit = defaults.bool(forKey: "clearDataOnExit")
+        translationTarget = TranslationLanguage(rawValue: defaults.string(forKey: "translationTarget") ?? "") ?? .ru
         randomizeUserAgent = defaults.bool(forKey: "randomizeUserAgent")
         saveHistory = defaults.bool(forKey: "saveHistory")
         if let data = defaults.data(forKey: "sitePreferences"),

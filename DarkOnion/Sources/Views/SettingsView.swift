@@ -228,7 +228,7 @@ struct SettingsView: View {
 
     private func compactRow(_ symbol: String, _ color: Color, _ title: String, _ value: String?, showChevron: Bool = true, valueAccent: Bool = false) -> some View {
         HStack(spacing: 12) {
-            TelegramSquircleIcon(symbol: symbol, colors: [color], size: 28)
+            TelegramSquircleIcon(symbol: symbol, colors: [color], size: 31)
             Text(title)
                 .font(ThemePalette.uiFont(15.5, weight: .regular))
                 .foregroundStyle(textPrimary)
@@ -267,9 +267,12 @@ struct SettingsView: View {
                     ForEach(AppLanguage.allCases) { lang in Text(lang.title).tag(lang) }
                 }.pickerStyle(.segmented).listRowBackground(rowBg)
             }
-            Section(L10n.t("Поиск по умолчанию", "Default Search")) {
+            Section(L10n.t("Поиск и перевод", "Search & Translation")) {
                 Picker(L10n.t("Поисковик", "Engine"), selection: $settings.defaultSearchEngine) {
                     ForEach(SearchEngine.selectableSearchEngines) { eng in Text("\(eng.title) \(eng.isOnion ? "(.onion)" : "")").tag(eng) }
+                }.listRowBackground(rowBg)
+                Picker(L10n.t("Язык перевода сайтов", "Translation language"), selection: $settings.translationTarget) {
+                    ForEach(TranslationLanguage.allCases) { lang in Text("\(lang.title) (\(lang.shortCode))").tag(lang) }
                 }.listRowBackground(rowBg)
             }
             Section(L10n.t("Сеть, Tor и мосты", "Network, Tor & Bridges")) {
@@ -336,7 +339,7 @@ struct SettingsView: View {
                 Toggle(L10n.t("Карточка «Отчёт Tor» на главной", "Show Tor Report card"), isOn: $settings.showTorReportCard).listRowBackground(rowBg)
             }
             Section {
-                Button(L10n.t("Вернуть 6 поисковиков Tor", "Restore 6 Tor engines")) { browser.resetDefaultFavorites() }.listRowBackground(rowBg)
+                Button(L10n.t("Вернуть стандартное избранное", "Restore default favorites")) { browser.resetDefaultFavorites() }.listRowBackground(rowBg)
             }
         }
         .scrollContentBackground(.hidden).background(bg.ignoresSafeArea())
@@ -400,11 +403,14 @@ struct SettingsView: View {
                 Picker(L10n.t("Уровень", "Level"), selection: $settings.securityLevel) {
                     ForEach(SecurityLevel.allCases) { lvl in Text(lvl.title).tag(lvl) }
                 }.listRowBackground(rowBg)
+                Toggle(L10n.t("Блокировка WebRTC (защита IP)", "Block WebRTC (IP leak shield)"), isOn: $settings.blockWebRTC).listRowBackground(rowBg)
+                Toggle(L10n.t("HTTPS-Only (кроме .onion)", "HTTPS-Only (except .onion)"), isOn: $settings.httpsOnlyClearnet).listRowBackground(rowBg)
                 Toggle(L10n.t("Скрывать отпечаток User-Agent", "Randomize User-Agent"), isOn: $settings.randomizeUserAgent).listRowBackground(rowBg)
                 Toggle(L10n.t("Предлагать сохранять пароли", "Offer to save passwords"), isOn: $settings.offerSavePasswords).listRowBackground(rowBg)
                 Toggle(L10n.t("Блокировать всплывающие окна", "Block popups"), isOn: $settings.blockPopups).listRowBackground(rowBg)
                 Toggle(L10n.t("Спрашивать перед внешними app", "Confirm external apps"), isOn: $settings.confirmExternalApps).listRowBackground(rowBg)
                 Toggle(L10n.t("Сохранять историю", "Save history"), isOn: $settings.saveHistory).listRowBackground(rowBg)
+                Toggle(L10n.t("Очищать данные при выходе", "Clear data on exit"), isOn: $settings.clearDataOnExit).listRowBackground(rowBg)
                 NavigationLink { siteRulesSubmenu } label: {
                     HStack {
                         Text(L10n.t("Правила для сайтов", "Per-site rules"))

@@ -106,6 +106,9 @@ struct WebViewContainer: UIViewRepresentable {
         ucc.add(WeakScriptMessageHandler(coordinator), name: "darkOnionStats")
         ucc.addUserScript(WKUserScript(source: ContentBlockerService.trackerCounterScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         ucc.addUserScript(WKUserScript(source: ContentBlockerService.imageContextScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        if settings.blockWebRTC {
+            ucc.addUserScript(WKUserScript(source: ContentBlockerService.blockWebRTCScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        }
         if settings.antiRedirectEnabled && pref.antiRedirectEnabled {
             ucc.addUserScript(WKUserScript(source: ContentBlockerService.antiRedirectScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         }
@@ -637,36 +640,50 @@ struct WebViewContainer: UIViewRepresentable {
                     let isOnionPage = (wv.url?.host?.lowercased().hasSuffix(".onion") == true)
                     let useTor = isOnionPage && self.parent.tor.phase.isConnected
 
+                    let cacheKey = "\(target)|\(urlStr)"
+                    let sendOverlay: ([OCRTextBlock]) -> Void = { [weak wv] blocks in
+                        guard !blocks.isEmpty else { return }
+                        var payload: [[String: Any]] = []
+                        for b in blocks {
+                            let t = (b.translatedText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !t.isEmpty else { continue }
+                            let bb = b.boundingBox
+                            payload.append([
+                                "x": Double(bb.minX),
+                                "y": Double(1.0 - bb.maxY),
+                                "w": Double(bb.width),
+                                "h": Double(bb.height),
+                                "t": t,
+                                "bg": b.bgHex,
+                                "fg": b.fgHex
+                            ])
+                        }
+                        guard !payload.isEmpty,
+                              let urlData = try? JSONSerialization.data(withJSONObject: [urlStr], options: []),
+                              let urlJson = String(data: urlData, encoding: .utf8),
+                              let pData = try? JSONSerialization.data(withJSONObject: payload, options: []),
+                              let pJson = String(data: pData, encoding: .utf8) else { return }
+                        Task { @MainActor in
+                            wv?.evaluateJavaScript("window.__doApplyImageOverlay && window.__doApplyImageOverlay(\(urlJson)[0], \(pJson));", completionHandler: nil)
+                        }
+                    }
+
+                    if let cached = ImageOCRService.cachedBlocks(forKey: cacheKey) {
+                        sendOverlay(cached)
+                        return
+                    }
+
                     let processImage: (UIImage) -> Void = { [weak wv] image in
                         guard wv != nil else { return }
                         Task {
-                            let blocks = await ImageOCRService.recognizeBlocks(from: image)
+                            var blocks = await ImageOCRService.recognizeBlocks(from: image)
                             guard !blocks.isEmpty else { return }
                             let translated = await LiveTranslationService.shared.translateBatch(blocks.map(\.text), target: target, useTor: useTor)
-                            var payload: [[String: Any]] = []
                             for i in 0..<min(blocks.count, translated.count) {
-                                let t = translated[i].trimmingCharacters(in: .whitespacesAndNewlines)
-                                guard !t.isEmpty else { continue }
-                                let bb = blocks[i].boundingBox
-                                // Convert Vision bottom-left coords to DOM top-left normalized coords
-                                payload.append([
-                                    "x": Double(bb.minX),
-                                    "y": Double(1.0 - bb.maxY),
-                                    "w": Double(bb.width),
-                                    "h": Double(bb.height),
-                                    "t": t,
-                                    "bg": blocks[i].bgHex,
-                                    "fg": blocks[i].fgHex
-                                ])
+                                blocks[i].translatedText = translated[i]
                             }
-                            guard !payload.isEmpty,
-                                  let urlData = try? JSONSerialization.data(withJSONObject: [urlStr], options: []),
-                                  let urlJson = String(data: urlData, encoding: .utf8),
-                                  let pData = try? JSONSerialization.data(withJSONObject: payload, options: []),
-                                  let pJson = String(data: pData, encoding: .utf8) else { return }
-                            await MainActor.run {
-                                wv?.evaluateJavaScript("window.__doApplyImageOverlay && window.__doApplyImageOverlay(\(urlJson)[0], \(pJson));", completionHandler: nil)
-                            }
+                            ImageOCRService.storeCachedBlocks(blocks, forKey: cacheKey)
+                            sendOverlay(blocks)
                         }
                     }
 
@@ -737,6 +754,22 @@ struct WebViewContainer: UIViewRepresentable {
                     decisionHandler(.cancel)
                     return
                 }
+                // Optional HTTPS-Only upgrade for clearnet main-frame navigations (never breaks http://*.onion!)
+                if parent.settings.httpsOnlyClearnet,
+                   scheme == "http",
+                   navigationAction.targetFrame?.isMainFrame == true,
+                   let host = url.host?.lowercased(),
+                   !host.hasSuffix(".onion"),
+                   host != "localhost",
+                   host != "127.0.0.1",
+                   var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+                    comps.scheme = "https"
+                    if let upgraded = comps.url {
+                        decisionHandler(.cancel)
+                        webView.load(URLRequest(url: upgraded))
+                        return
+                    }
+                }
                 // Block known ad/popunder navigation redirects
                 if parent.settings.effectiveAdBlockMode(for: webView.url?.host) == .premium,
                    let host = url.host?.lowercased(),
@@ -794,7 +827,7 @@ struct WebViewContainer: UIViewRepresentable {
                 }
                 let pref = self.parent.settings.preference(for: webView.url?.host)
                 if pref.autoTranslateRU {
-                    let lang = self.parent.settings.language == .en ? "en" : "ru"
+                    let lang = self.parent.settings.translationTarget.rawValue
                     webView.evaluateJavaScript(ContentBlockerService.livePageTranslateScriptSource(target: lang), completionHandler: nil)
                 } else if pref.autoReaderMode {
                     self.parent.store.extractReaderCommand? { title, blocks in

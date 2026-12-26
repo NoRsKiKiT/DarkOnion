@@ -137,13 +137,13 @@ struct StartPageView: View {
                         } label: {
                             VStack(spacing: 8) {
                                 ZStack {
-                                    RoundedRectangle(cornerRadius: metrics.favoriteIconSize * 0.23, style: .continuous)
-                                        .fill(settings.themeMode == .light ? Color(hex: "E8E8ED") : (settings.themeMode == .dark ? Color(hex: "1E1E24") : Color(hex: "111113")))
-                                    RoundedRectangle(cornerRadius: metrics.favoriteIconSize * 0.23, style: .continuous)
-                                        .strokeBorder(isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.10), lineWidth: 0.6)
+                                    RoundedRectangle(cornerRadius: metrics.favoriteIconSize * 0.225, style: .continuous)
+                                        .fill(settings.themeMode == .light ? Color(hex: "E8E8ED") : (settings.themeMode == .dark ? Color(hex: "1E1E24") : Color(hex: "141418")))
+                                    RoundedRectangle(cornerRadius: metrics.favoriteIconSize * 0.225, style: .continuous)
+                                        .strokeBorder(isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.14), lineWidth: 0.7)
                                     Image(systemName: "plus")
-                                        .font(.system(size: metrics.favoriteIconSize * 0.34, weight: .regular))
-                                        .foregroundStyle(isLight ? Color(hex: "3A3A3C") : (settings.themeMode == .dark ? Color(hex: "AEAEB2") : Color(hex: "8E8E93")))
+                                        .font(.system(size: metrics.favoriteIconSize * 0.34, weight: .medium))
+                                        .foregroundStyle(isLight ? Color(hex: "3A3A3C") : (settings.themeMode == .dark ? Color(hex: "AEAEB2") : Color(hex: "98989F")))
                                 }
                                 .frame(width: metrics.favoriteIconSize, height: metrics.favoriteIconSize)
                                 Text(L10n.t("Добавить", "Add"))

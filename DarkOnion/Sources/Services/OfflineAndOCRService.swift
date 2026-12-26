@@ -208,9 +208,32 @@ struct OCRTextBlock: Identifiable, Equatable {
 }
 
 enum ImageOCRService {
+    private static let cacheLock = NSLock()
+    private static var resultCache: [String: [OCRTextBlock]] = [:]
+    private static var cacheOrder: [String] = []
+    private static let maxCachedImages = 80
+
+    static func cachedBlocks(forKey key: String) -> [OCRTextBlock]? {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return resultCache[key]
+    }
+
+    static func storeCachedBlocks(_ blocks: [OCRTextBlock], forKey key: String) {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        resultCache[key] = blocks
+        cacheOrder.removeAll { $0 == key }
+        cacheOrder.append(key)
+        while cacheOrder.count > maxCachedImages {
+            let oldest = cacheOrder.removeFirst()
+            resultCache.removeValue(forKey: oldest)
+        }
+    }
+
     static func recognizeBlocks(from image: UIImage) async -> [OCRTextBlock] {
-        guard let cgImage = normalizedCGImage(image, maxDimension: 1500),
-              cgImage.width > 8, cgImage.height > 8 else { return [] }
+        guard let cgImage = normalizedCGImage(image, maxDimension: 1680),
+              cgImage.width > 12, cgImage.height > 12 else { return [] }
         return await withCheckedContinuation { continuation in
             let lock = NSLock()
             var didResume = false
@@ -226,16 +249,19 @@ enum ImageOCRService {
                     let sampler = PixelColorSampler(cgImage: cgImage)
                     let request = VNRecognizeTextRequest { req, _ in
                         let observations = (req.results as? [VNRecognizedTextObservation]) ?? []
-                        let blocks = observations.compactMap { obs -> OCRTextBlock? in
-                            guard let text = obs.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines),
-                                  !text.isEmpty else { return nil }
+                        let rawBlocks = observations.compactMap { obs -> OCRTextBlock? in
+                            guard let best = obs.topCandidates(1).first,
+                                  best.confidence >= 0.25 else { return nil }
+                            let text = best.string.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard Self.isMeaningfulDialogue(text) else { return nil }
                             let colors = sampler?.sampleBubbleColors(boundingBox: obs.boundingBox) ?? ("#FFFFFF", "#111111")
                             return OCRTextBlock(text: text, boundingBox: obs.boundingBox, bgHex: colors.0, fgHex: colors.1)
                         }
-                        finish(blocks)
+                        finish(Self.mergeComicBubbles(rawBlocks))
                     }
                     request.recognitionLevel = .accurate
                     request.usesLanguageCorrection = true
+                    request.minimumTextHeight = 0.012
                     request.recognitionLanguages = ["en-US", "ja-JP", "ru-RU", "zh-Hans", "ko-KR"]
                     let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
                     do {
@@ -245,6 +271,87 @@ enum ImageOCRService {
                     }
                 }
             }
+        }
+    }
+
+    private static func isMeaningfulDialogue(_ text: String) -> Bool {
+        let letters = text.unicodeScalars.filter { CharacterSet.letters.contains($0) }
+        return letters.count >= 2
+    }
+
+    private static func hexLuminance(_ hex: String) -> Double {
+        let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        guard cleaned.count == 6, let val = UInt64(cleaned, radix: 16) else { return 0.5 }
+        let r = Double((val >> 16) & 0xFF) / 255.0
+        let g = Double((val >> 8) & 0xFF) / 255.0
+        let b = Double(val & 0xFF) / 255.0
+        return 0.299 * r + 0.587 * g + 0.114 * b
+    }
+
+    /// Merges stacked OCR lines belonging to the same comic speech bubble so translation
+    /// receives full natural sentences instead of disconnected fragments.
+    private static func mergeComicBubbles(_ input: [OCRTextBlock]) -> [OCRTextBlock] {
+        guard input.count > 1 else { return input }
+        // Sort top-to-bottom in Vision coords (higher maxY is higher on page), then left-to-right
+        let sorted = input.sorted {
+            if abs($0.boundingBox.maxY - $1.boundingBox.maxY) > 0.012 {
+                return $0.boundingBox.maxY > $1.boundingBox.maxY
+            }
+            return $0.boundingBox.minX < $1.boundingBox.minX
+        }
+        var groups: [[OCRTextBlock]] = []
+        for block in sorted {
+            var placed = false
+            let bb = block.boundingBox
+            let lum = hexLuminance(block.bgHex)
+            for idx in groups.indices {
+                guard let last = groups[idx].last else { continue }
+                let lb = last.boundingBox
+                let avgH = max(0.012, (bb.height + lb.height) * 0.5)
+                let verticalGap = lb.minY - bb.maxY
+                let xOverlap = min(bb.maxX, lb.maxX) - max(bb.minX, lb.minX)
+                let minW = max(0.01, min(bb.width, lb.width))
+                let centerDelta = abs(bb.midX - lb.midX)
+                let maxCenterDelta = max(bb.width, lb.width) * 0.45
+                let sameTone = abs(lum - hexLuminance(last.bgHex)) < 0.26
+
+                if sameTone &&
+                    verticalGap >= -avgH * 0.45 &&
+                    verticalGap <= avgH * 1.18 &&
+                    (xOverlap / minW >= 0.24 || centerDelta <= maxCenterDelta) {
+                    groups[idx].append(block)
+                    placed = true
+                    break
+                }
+            }
+            if !placed {
+                groups.append([block])
+            }
+        }
+
+        return groups.map { group in
+            guard group.count > 1 else { return group[0] }
+            let ordered = group.sorted { $0.boundingBox.maxY > $1.boundingBox.maxY }
+            var mergedText = ""
+            var unionBox = ordered[0].boundingBox
+            for item in ordered {
+                unionBox = unionBox.union(item.boundingBox)
+                let piece = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if mergedText.isEmpty {
+                    mergedText = piece
+                } else if mergedText.hasSuffix("-") && piece.first?.isLetter == true {
+                    mergedText.removeLast()
+                    mergedText += piece
+                } else {
+                    mergedText += " " + piece
+                }
+            }
+            return OCRTextBlock(
+                text: mergedText,
+                boundingBox: unionBox,
+                bgHex: ordered[0].bgHex,
+                fgHex: ordered[0].fgHex
+            )
         }
     }
 

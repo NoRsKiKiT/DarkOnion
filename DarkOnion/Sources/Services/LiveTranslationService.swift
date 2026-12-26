@@ -21,28 +21,37 @@ actor LiveTranslationService {
     func translateBatch(_ texts: [String], target: String = "ru", useTor: Bool = false) async -> [String] {
         guard !texts.isEmpty else { return [] }
         var output = texts
-        var pendingIndices: [Int] = []
-        var pendingTexts: [String] = []
+        var uniqueToIndices: [String: [Int]] = [:]
+        var uniqueOrder: [String] = []
 
         for (i, raw) in texts.enumerated() {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty, shouldTranslate(trimmed, target: target) else { continue }
             let key = "\(target)|\(trimmed)"
             if let hit = cache[key] {
-                output[i] = hit
+                output[i] = Self.applyOriginalPadding(from: raw, translated: hit)
             } else {
-                pendingIndices.append(i)
-                pendingTexts.append(trimmed)
+                if uniqueToIndices[trimmed] == nil {
+                    uniqueToIndices[trimmed] = [i]
+                    uniqueOrder.append(trimmed)
+                } else {
+                    uniqueToIndices[trimmed]?.append(i)
+                }
             }
         }
 
-        guard !pendingTexts.isEmpty else { return output }
+        guard !uniqueOrder.isEmpty else { return output }
 
         let session = await activeSession(useTor: useTor)
-        let chunks = Self.buildChunks(indices: pendingIndices, texts: pendingTexts, maxItems: 42, maxChars: 4200)
-        let maxConcurrent = useTor ? 2 : 5
+        let chunks = Self.buildChunks(
+            indices: Array(0..<uniqueOrder.count),
+            texts: uniqueOrder,
+            maxItems: 48,
+            maxChars: 4800
+        )
+        let maxConcurrent = useTor ? 2 : 6
 
-        await withTaskGroup(of: [(Int, String, String)].self) { group in
+        await withTaskGroup(of: [(String, String)].self) { group in
             var iterator = chunks.makeIterator()
 
             func launchNext() {
@@ -57,18 +66,31 @@ actor LiveTranslationService {
             }
 
             for await resolved in group {
-                for (index, orig, translated) in resolved {
+                for (orig, translated) in resolved {
                     cache["\(target)|\(orig)"] = translated
-                    output[index] = translated
+                    if let indices = uniqueToIndices[orig] {
+                        for idx in indices {
+                            output[idx] = Self.applyOriginalPadding(from: texts[idx], translated: translated)
+                        }
+                    }
                 }
                 launchNext()
             }
         }
 
-        if cache.count > 6000 {
+        if cache.count > 8000 {
             cache.removeAll(keepingCapacity: true)
         }
         return output
+    }
+
+    private static func applyOriginalPadding(from original: String, translated: String) -> String {
+        let leadCount = original.prefix(while: { $0.isWhitespace || $0.isNewline }).count
+        let trailCount = original.reversed().prefix(while: { $0.isWhitespace || $0.isNewline }).count
+        if leadCount == 0 && trailCount == 0 { return translated }
+        let lead = leadCount > 0 ? String(original.prefix(leadCount)) : ""
+        let trail = trailCount > 0 ? String(original.suffix(trailCount)) : ""
+        return lead + translated + trail
     }
 
     private struct TextChunk: Sendable {
@@ -99,43 +121,48 @@ actor LiveTranslationService {
         return result
     }
 
-    private func translateChunk(_ chunk: TextChunk, target: String, session: URLSession) async -> [(Int, String, String)] {
+    private func translateChunk(_ chunk: TextChunk, target: String, session: URLSession) async -> [(String, String)] {
         // Primary: Chrome-ex exact JSON array endpoint (zero delimiter corruption!)
         if let arr = await fetchChromeExBatch(texts: chunk.texts, target: target, session: session),
            arr.count == chunk.texts.count {
-            var out: [(Int, String, String)] = []
+            var out: [(String, String)] = []
             out.reserveCapacity(chunk.texts.count)
             for i in 0..<chunk.texts.count {
                 let clean = arr[i].trimmingCharacters(in: .whitespacesAndNewlines)
                 if !clean.isEmpty {
-                    out.append((chunk.indices[i], chunk.texts[i], clean))
+                    out.append((chunk.texts[i], clean))
                 }
             }
             return out
         }
 
-        // Secondary fallback: gtx single-string per item
-        var fallback: [(Int, String, String)] = []
-        for i in 0..<chunk.texts.count {
-            let orig = chunk.texts[i]
-            var single = await fetchGoogleGtxSingle(text: orig, target: target, session: session)
-            if single == nil {
-                single = await fetchMyMemory(text: orig, target: target, session: session)
-            }
-            if let single {
-                let clean = single.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !clean.isEmpty {
-                    fallback.append((chunk.indices[i], orig, clean))
+        // Parallel fallback via gtx single + MyMemory so slow networks never stall serially
+        let items = chunk.texts
+        return await withTaskGroup(of: (String, String)?.self) { group in
+            for orig in items {
+                group.addTask {
+                    var single = await self.fetchGoogleGtxSingle(text: orig, target: target, session: session)
+                    if single == nil {
+                        single = await self.fetchMyMemory(text: orig, target: target, session: session)
+                    }
+                    guard let clean = single?.trimmingCharacters(in: .whitespacesAndNewlines), !clean.isEmpty else {
+                        return nil
+                    }
+                    return (orig, clean)
                 }
             }
+            var out: [(String, String)] = []
+            for await pair in group {
+                if let pair { out.append(pair) }
+            }
+            return out
         }
-        return fallback
     }
 
     private func shouldTranslate(_ text: String, target: String) -> Bool {
         let letters = text.unicodeScalars.filter { CharacterSet.letters.contains($0) }
         guard letters.count >= 2 else { return false }
-        if target == "ru" {
+        if target == "ru" || target == "uk" {
             let cyr = letters.filter { (0x0400...0x04FF).contains($0.value) }.count
             if Double(cyr) / Double(max(1, letters.count)) > 0.72 { return false }
         }

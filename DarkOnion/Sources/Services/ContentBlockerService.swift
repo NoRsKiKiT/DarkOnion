@@ -590,12 +590,32 @@ final class ContentBlockerService {
     })();
     """#
 
+    // WebRTC STUN IP-leak guard (prevents exposing real IP even over VPN/Tor)
+    static let blockWebRTCScriptSource: String = #"""
+    (function() {
+      if (window.__doWebRTCBlocked) return;
+      window.__doWebRTCBlocked = true;
+      var noop = function() { return Promise.reject(new DOMException('WebRTC blocked', 'NotAllowedError')); };
+      try {
+        Object.defineProperty(window, 'RTCPeerConnection', { value: undefined, configurable: true, writable: false });
+        Object.defineProperty(window, 'webkitRTCPeerConnection', { value: undefined, configurable: true, writable: false });
+        Object.defineProperty(window, 'mozRTCPeerConnection', { value: undefined, configurable: true, writable: false });
+        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+          navigator.mediaDevices.getUserMedia = noop;
+        }
+      } catch(e) {}
+    })();
+    """#
+
     // Safari-style Fast Webpage + Continuous Comic-Scroll Image Translator
     static func livePageTranslateScriptSource(target: String = "ru") -> String {
-        let safeTarget = target == "en" ? "en" : "ru"
+        let allowed = ["ru", "en", "uk", "de", "es"]
+        let safeTarget = allowed.contains(target) ? target : "ru"
+        let codeUpper = safeTarget.uppercased()
         return #"""
         (function() {
           var targetLang = "\#(safeTarget)";
+          var codeLabel = "\#(codeUpper)";
           if (window.__doTranslateActive) {
             window.__doRestoreOriginal && window.__doRestoreOriginal();
             return 'restored';
@@ -606,6 +626,7 @@ final class ContentBlockerService {
           window.__doTranslatedImgs = new Set();
           window.__doWaitingImgs = new WeakSet();
           window.__doTextBatchSeq = 0;
+          window.__doPendingBatches = 0;
           window.__doBatchMap = {};
 
           function notify(payload) {
@@ -613,26 +634,37 @@ final class ContentBlockerService {
           }
 
           var pill = document.getElementById('darkonion-translate-pill');
+          function updatePill() {
+            if (!pill) return;
+            if (window.__doPendingBatches > 0) {
+              pill.textContent = codeLabel + ' • ' + (targetLang === 'en' ? 'Translating…' : 'Перевод…');
+            } else {
+              pill.textContent = codeLabel + ' • ' + (targetLang === 'en' ? 'Original' : 'Оригинал');
+            }
+          }
           if (!pill) {
             pill = document.createElement('button');
             pill.id = 'darkonion-translate-pill';
             pill.type = 'button';
-            pill.textContent = (targetLang === 'ru' ? 'RU • Оригинал' : 'EN • Original');
-            pill.style.cssText = 'position:fixed;top:14px;right:14px;z-index:2147483640;padding:7px 13px;border-radius:18px;border:0.75px solid rgba(255,255,255,0.28);background:rgba(18,18,22,0.78);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);color:#fff;font:600 12px -apple-system,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,0.35);cursor:pointer;';
+            pill.style.cssText = 'position:fixed;top:14px;right:14px;z-index:2147483640;padding:7px 13px;border-radius:18px;border:0.75px solid rgba(255,255,255,0.28);background:rgba(18,18,22,0.82);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);color:#fff;font:600 12px -apple-system,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,0.32);cursor:pointer;transition:opacity 0.2s ease;';
             pill.addEventListener('click', function() {
               window.__doRestoreOriginal && window.__doRestoreOriginal();
             });
             (document.body || document.documentElement).appendChild(pill);
+            updatePill();
           }
 
           window.__doApplyTextBatch = function(batchId, translatedArray) {
             if (!window.__doTranslateActive) return;
             var nodes = window.__doBatchMap[batchId];
-            if (!nodes || !translatedArray) return;
-            for (var i = 0; i < nodes.length && i < translatedArray.length; i++) {
-              if (translatedArray[i]) nodes[i].nodeValue = translatedArray[i];
+            if (nodes && translatedArray) {
+              for (var i = 0; i < nodes.length && i < translatedArray.length; i++) {
+                if (translatedArray[i]) nodes[i].nodeValue = translatedArray[i];
+              }
             }
             delete window.__doBatchMap[batchId];
+            window.__doPendingBatches = Math.max(0, (window.__doPendingBatches || 1) - 1);
+            updatePill();
           };
 
           window.__doApplyImageOverlay = function(imgUrl, blocks) {
@@ -659,18 +691,22 @@ final class ContentBlockerService {
               for (var j = 0; j < blocks.length; j++) {
                 var b = blocks[j];
                 if (!b || !b.t) continue;
-                var padX = Math.max(0.008, b.w * 0.08);
-                var padY = Math.max(0.006, b.h * 0.14);
+                var padX = Math.max(0.010, b.w * 0.06);
+                var padY = Math.max(0.008, b.h * 0.08);
                 var lx = Math.max(0, (b.x - padX)) * 100;
                 var ty = Math.max(0, (b.y - padY)) * 100;
                 var bw = Math.min(100 - lx, (b.w + padX * 2) * 100);
                 var bh = Math.min(100 - ty, (b.h + padY * 2) * 100);
-                var pxH = Math.max(8.5, Math.min(20, b.h * h * 0.76));
+                var boxPxW = (bw / 100) * w;
+                var boxPxH = (bh / 100) * h;
+                var area = Math.max(100, boxPxW * boxPxH);
+                var estFont = Math.sqrt(area / Math.max(1, b.t.length * 0.62));
+                var pxH = Math.max(8.5, Math.min(17.5, estFont));
                 var bgCol = b.bg || '#FFFFFF';
                 var fgCol = b.fg || '#111111';
                 var box = document.createElement('div');
                 box.textContent = b.t;
-                box.style.cssText = 'position:absolute;left:' + lx + '%;top:' + ty + '%;width:' + bw + '%;min-height:' + bh + '%;display:flex;align-items:center;justify-content:center;text-align:center;background:' + bgCol + ';color:' + fgCol + ';border-radius:4px;padding:1px 2px;box-sizing:border-box;font:700 ' + pxH + 'px/1.06 -apple-system,sans-serif;word-break:break-word;box-shadow:0 0 2px ' + bgCol + ';';
+                box.style.cssText = 'position:absolute;left:' + lx + '%;top:' + ty + '%;width:' + bw + '%;min-height:' + bh + '%;display:flex;align-items:center;justify-content:center;text-align:center;background:' + bgCol + ';color:' + fgCol + ';border-radius:6px;padding:2px 3px;box-sizing:border-box;font:700 ' + pxH.toFixed(1) + 'px/1.12 -apple-system,sans-serif;overflow-wrap:break-word;box-shadow:0 0 3px ' + bgCol + ';';
                 layer.appendChild(box);
               }
               host.appendChild(layer);
@@ -685,6 +721,7 @@ final class ContentBlockerService {
             }
             window.__doOrigTextNodes = [];
             window.__doBatchMap = {};
+            window.__doPendingBatches = 0;
             var layers = document.querySelectorAll('.__do-ocr-layer');
             for (var j = 0; j < layers.length; j++) layers[j].remove();
             var p = document.getElementById('darkonion-translate-pill');
@@ -697,35 +734,14 @@ final class ContentBlockerService {
 
           var skipTags = { SCRIPT:1, STYLE:1, NOSCRIPT:1, CODE:1, PRE:1, TEXTAREA:1, INPUT:1, SELECT:1, SVG:1 };
 
-          function scanAndTranslateText(root) {
-            if (!window.__doTranslateActive) return;
-            var walker = document.createTreeWalker(root || document.body || document.documentElement, NodeFilter.SHOW_TEXT, null);
-            var vh = window.innerHeight || 844;
-            var visibleItems = [], offscreenItems = [], n;
-            while ((n = walker.nextNode())) {
-              if (window.__doSeenNodes.has(n)) continue;
-              var parent = n.parentElement;
-              if (!parent || skipTags[parent.tagName] || parent.id === 'darkonion-translate-pill' || (parent.closest && parent.closest('.__do-ocr-layer'))) continue;
-              var val = (n.nodeValue || '').trim();
-              if (val.length < 2 || val.length > 1400) continue;
-              var letMatch = val.match(/[A-Za-z\u00C0-\u024F\u0400-\u04FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/g);
-              if (!letMatch || letMatch.length < 2) continue;
-              if (targetLang === 'ru') {
-                var cyr = val.match(/[\u0400-\u04FF]/g);
-                if (cyr && (cyr.length / letMatch.length) > 0.72) continue;
-              }
-              window.__doSeenNodes.add(n);
-              window.__doOrigTextNodes.push({ node: n, orig: n.nodeValue });
-              var r = parent.getBoundingClientRect ? parent.getBoundingClientRect() : null;
-              var entry = { node: n, text: val };
-              if (r && r.bottom >= -150 && r.top <= vh + 350) visibleItems.push(entry);
-              else offscreenItems.push(entry);
-              if (window.__doOrigTextNodes.length >= 1800) break;
-            }
-            var ordered = visibleItems.concat(offscreenItems);
-            var chunkSize = 40;
-            for (var s = 0; s < ordered.length; s += chunkSize) {
-              var slice = ordered.slice(s, s + chunkSize);
+          function dispatchBatches(ordered, firstSize, nextSize) {
+            if (!ordered.length) return;
+            var pos = 0;
+            var step = firstSize;
+            while (pos < ordered.length) {
+              var slice = ordered.slice(pos, pos + step);
+              pos += step;
+              step = nextSize;
               var bNodes = [], bTexts = [];
               for (var t = 0; t < slice.length; t++) {
                 bNodes.push(slice[t].node);
@@ -733,14 +749,66 @@ final class ContentBlockerService {
               }
               var bid = ++window.__doTextBatchSeq;
               window.__doBatchMap[bid] = bNodes;
+              window.__doPendingBatches++;
               notify({ translatePageBatch: { id: bid, texts: bTexts, target: targetLang } });
             }
+            updatePill();
+          }
+
+          function scanRoots(roots, useViewportPriority) {
+            if (!window.__doTranslateActive || !roots || !roots.length) return;
+            var vh = window.innerHeight || 844;
+            var visibleItems = [], offscreenItems = [];
+            for (var rIdx = 0; rIdx < roots.length; rIdx++) {
+              var root = roots[rIdx];
+              if (!root || (root.nodeType !== 1 && root.nodeType !== 3 && root.nodeType !== 9)) continue;
+              if (root.nodeType === 3) {
+                var tp = root.parentElement;
+                if (!tp || skipTags[tp.tagName] || window.__doSeenNodes.has(root)) continue;
+                var tv = (root.nodeValue || '').trim();
+                if (tv.length < 2 || tv.length > 1600) continue;
+                window.__doSeenNodes.add(root);
+                window.__doOrigTextNodes.push({ node: root, orig: root.nodeValue });
+                visibleItems.push({ node: root, text: root.nodeValue });
+                continue;
+              }
+              var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+              var n;
+              while ((n = walker.nextNode())) {
+                if (window.__doSeenNodes.has(n)) continue;
+                var parent = n.parentElement;
+                if (!parent || skipTags[parent.tagName] || parent.id === 'darkonion-translate-pill' || (parent.closest && parent.closest('.__do-ocr-layer'))) continue;
+                var raw = n.nodeValue || '';
+                var val = raw.trim();
+                if (val.length < 2 || val.length > 1600) continue;
+                var letMatch = val.match(/[A-Za-z\u00C0-\u024F\u0400-\u04FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/g);
+                if (!letMatch || letMatch.length < 2) continue;
+                if (targetLang === 'ru' || targetLang === 'uk') {
+                  var cyr = val.match(/[\u0400-\u04FF]/g);
+                  if (cyr && (cyr.length / letMatch.length) > 0.72) continue;
+                }
+                window.__doSeenNodes.add(n);
+                window.__doOrigTextNodes.push({ node: n, orig: raw });
+                var entry = { node: n, text: raw };
+                if (useViewportPriority && parent.getBoundingClientRect) {
+                  var rect = parent.getBoundingClientRect();
+                  if (rect.bottom >= -150 && rect.top <= vh + 350) visibleItems.push(entry);
+                  else offscreenItems.push(entry);
+                } else {
+                  visibleItems.push(entry);
+                }
+                if (window.__doOrigTextNodes.length >= 2200) break;
+              }
+            }
+            var ordered = visibleItems.concat(offscreenItems);
+            // Send first viewport batch compactly for instant Safari-like feel, then larger parallel chunks
+            dispatchBatches(ordered, useViewportPriority ? 22 : 44, 48);
           }
 
           function tryCanvasDataURL(img) {
             try {
               if (!img.complete || img.naturalWidth < 130 || img.naturalHeight < 95) return null;
-              var maxW = 1280;
+              var maxW = 1400;
               var scale = Math.min(1, maxW / img.naturalWidth);
               var cw = Math.max(1, Math.round(img.naturalWidth * scale));
               var ch = Math.max(1, Math.round(img.naturalHeight * scale));
@@ -749,8 +817,8 @@ final class ContentBlockerService {
               var ctx = c.getContext('2d');
               if (!ctx) return null;
               ctx.drawImage(img, 0, 0, cw, ch);
-              var dataUrl = c.toDataURL('image/jpeg', 0.78);
-              if (dataUrl && dataUrl.length < 700000) return dataUrl;
+              var dataUrl = c.toDataURL('image/jpeg', 0.80);
+              if (dataUrl && dataUrl.length < 780000) return dataUrl;
             } catch(e) {}
             return null;
           }
@@ -761,7 +829,6 @@ final class ContentBlockerService {
               var u = img.currentSrc || img.src || '';
               if (!u || !/^https?:\/\//i.test(u)) return;
               if (window.__doTranslatedImgs.has(u)) return;
-              // Wait until lazy comic image finishes loading instead of dropping it forever!
               if (!img.complete || img.naturalWidth < 10) {
                 if (!window.__doWaitingImgs.has(img)) {
                   window.__doWaitingImgs.add(img);
@@ -783,7 +850,7 @@ final class ContentBlockerService {
             var imgs = document.querySelectorAll('img');
             for (var i = 0; i < imgs.length; i++) {
               var r = imgs[i].getBoundingClientRect();
-              if (r.bottom >= -250 && r.top <= vh + 900) {
+              if (r.bottom >= -250 && r.top <= vh + 1000) {
                 queueImage(imgs[i]);
               }
               if (window.__doImgObserver && !imgs[i].__doObserved) {
@@ -798,10 +865,9 @@ final class ContentBlockerService {
               for (var k = 0; k < entries.length; k++) {
                 if (entries[k].isIntersecting) queueImage(entries[k].target);
               }
-            }, { rootMargin: '900px' });
+            }, { rootMargin: '1000px' });
           }
 
-          // Continuous scroll + DOM mutation tracking so scrolled comic panels & SPAs translate automatically
           var scrollTimer = null;
           window.__doScrollHandler = function() {
             if (scrollTimer) return;
@@ -812,20 +878,35 @@ final class ContentBlockerService {
           };
           window.addEventListener('scroll', window.__doScrollHandler, { passive: true });
 
+          // Incremental MutationObserver: only scans added nodes (never re-walks full DOM!)
           if (window.MutationObserver) {
+            var pendingRoots = [];
             var mutTimer = null;
-            window.__doMutObserver = new MutationObserver(function() {
-              if (mutTimer) return;
+            window.__doMutObserver = new MutationObserver(function(mutations) {
+              for (var i = 0; i < mutations.length; i++) {
+                var m = mutations[i];
+                if (m.type === 'childList' && m.addedNodes) {
+                  for (var j = 0; j < m.addedNodes.length; j++) {
+                    var node = m.addedNodes[j];
+                    if (node.id === 'darkonion-translate-pill' || (node.classList && node.classList.contains('__do-ocr-layer'))) continue;
+                    pendingRoots.push(node);
+                  }
+                } else if (m.type === 'attributes' && m.target && m.target.tagName === 'IMG') {
+                  queueImage(m.target);
+                }
+              }
+              if (mutTimer || !pendingRoots.length) return;
               mutTimer = setTimeout(function() {
                 mutTimer = null;
-                scanAndTranslateText(document.body);
+                var batch = pendingRoots.splice(0, 60);
+                scanRoots(batch, false);
                 scanVisibleImages();
-              }, 350);
+              }, 260);
             });
             window.__doMutObserver.observe(document.body || document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'srcset'] });
           }
 
-          scanAndTranslateText(document.body);
+          scanRoots([document.body || document.documentElement], true);
           scanVisibleImages();
           notify({ pageTranslateState: true });
           return 'started';

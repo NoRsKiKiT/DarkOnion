@@ -56,9 +56,8 @@
 	<true/>
 	<key>NSAppTransportSecurity</key>
 	<dict>
+		<!-- Must be alone: adding NSAllowsLocalNetworking causes iOS 10+ ATS to ignore NSAllowsArbitraryLoads and block http://*.onion with -1022 -->
 		<key>NSAllowsArbitraryLoads</key>
-		<true/>
-		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
 	<key>NSFaceIDUsageDescription</key>

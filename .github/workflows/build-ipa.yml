@@ -132,7 +132,7 @@ jobs:
         run: |
           TAG="latest"
           SHORT_SHA="${GITHUB_SHA:0:7}"
-          NOTES="DarkOnion V 1.0: Tor с изолированным SOCKS5-хранилищем и проверкой канала, 12 актуальных obfs4 мостов (РФ/авто), страница ошибки с повтором, плотное меню щита без пустого места, быстрый перевод страниц и комиксов при прокрутке (в меню …), богатые iOS-иконки избранного (Torch, Ahmia, Haystak, YouTube, Apple, Wikipedia), AdBlock Premium + анти-редирект, Safari-группы вкладок (Обычные / Инкогнито / porno за Face ID), менеджер паролей, авто-открытие Video HUD, 3 темы (Светлая/Тёмная/OLED), 7 обоев + Фото, раздел «О приложении», RU/EN, Widget и Dynamic Island. <!-- build-commit:${SHORT_SHA} -->"
+          NOTES="DarkOnion V 1.0: Исправлен ATS (-1022) для http://*.onion (Torch, Ahmia, Haystak), Tor по архитектуре Onion Browser (авто IPv4/IPv6, clientAuthDirectory, net/listeners/socks fallback, 1-тап Snowflake WebRTC, цепочка узлов, без гонки PT), быстрый перевод страниц и объединённых баблов комиксов прямо в меню щита (RU/EN/UK/DE/ES), WebRTC IP-shield, HTTPS-Only (кроме .onion), очистка при выходе, крупные macOS/iOS-иконки без лагов, пауза параллакса и фоновых обоев за WebView. <!-- build-commit:${SHORT_SHA} -->"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" build/DarkOnion.ipa --clobber
             gh release edit "$TAG" \

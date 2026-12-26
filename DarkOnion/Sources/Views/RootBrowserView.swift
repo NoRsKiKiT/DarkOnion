@@ -157,7 +157,20 @@ struct RootBrowserView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background { WallpaperBackdrop(settings: settings) }
+            .background {
+                let needsWallpaper = (store.activeTab?.url == nil) || store.showSettings || store.showTabsOverview || !settings.hasCompletedOnboarding
+                if needsWallpaper {
+                    WallpaperBackdrop(settings: settings)
+                } else {
+                    ThemePalette.background(mode: settings.themeMode).ignoresSafeArea()
+                }
+            }
+            .onChange(of: store.activeTab?.url != nil) { _, hasPage in
+                MotionParallaxManager.shared.setSuspended(hasPage)
+            }
+            .onAppear {
+                MotionParallaxManager.shared.setSuspended(store.activeTab?.url != nil)
+            }
         }
         .preferredColorScheme(ThemePalette.colorScheme)
         .sheet(isPresented: $store.showTorSheet) { TorControlSheet(tor: tor, bridgeStore: bridgeStore, settings: settings, browser: store) }
@@ -420,10 +433,21 @@ struct RootBrowserView: View {
                 }
             }
 
-            // Section 2: Page Tools (Translate lives strictly in right `…` menu!)
+            // Section 2: Page Tools (Translate lives in the shield menu!)
             if hasWebPage {
                 Divider().background(divColor).padding(.horizontal, 14).padding(.vertical, 3)
 
+                shieldMenuRow(
+                    symbol: "translate",
+                    title: store.isPageTranslated
+                        ? L10n.t("Показать оригинал", "Show Original")
+                        : settings.translationTarget.translateActionTitle,
+                    trailingDot: store.isPageTranslated ? ThemePalette.online : nil,
+                    fg: fg
+                ) {
+                    closeShieldMenu()
+                    store.translatePageCommand?(settings.translationTarget.rawValue)
+                }
                 shieldMenuRow(
                     symbol: store.isCurrentPageInReadingList ? "bookmark.fill" : "bookmark",
                     title: store.isCurrentPageInReadingList

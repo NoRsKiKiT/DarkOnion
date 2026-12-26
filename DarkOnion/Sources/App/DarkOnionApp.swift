@@ -75,15 +75,20 @@ struct DarkOnionApp: App {
                 if newPhase == .inactive {
                     browser.autoEnterPiPIfPlayingCommand?()
                 } else if newPhase == .active {
+                    MotionParallaxManager.shared.setSuspended(false)
                     tor.refreshVPNStatus()
                     Task { @MainActor in
                         try? await Task.sleep(nanoseconds: 700_000_000)
                         tor.refreshVPNStatus()
                     }
                 } else if newPhase == .background {
+                    MotionParallaxManager.shared.setSuspended(true)
                     browser.autoEnterPiPIfPlayingCommand?()
                     browser.flushPendingSaves()
                     PasswordManagerService.shared.lock()
+                    if settings.clearDataOnExit {
+                        Task { await browser.wipeAllBrowsingData(includeVault: false) }
+                    }
                 }
             }
         }
