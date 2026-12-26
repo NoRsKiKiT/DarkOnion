@@ -54,10 +54,13 @@ actor LiveTranslationService {
                     output[chunkIndices[offset]] = part
                 }
             } else {
-                // Safe per-item fallback (MyMemory + Google single)
+                // Safe per-item fallback (Google single, then MyMemory)
                 for (offset, orig) in chunk.enumerated() {
-                    if let single = await fetchGoogleTranslate(text: orig, target: target, session: session)
-                        ?? await fetchMyMemory(text: orig, target: target, session: session) {
+                    var single = await fetchGoogleTranslate(text: orig, target: target, session: session)
+                    if single == nil {
+                        single = await fetchMyMemory(text: orig, target: target, session: session)
+                    }
+                    if let single {
                         let clean = single.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !clean.isEmpty {
                             cache["\(target)|\(orig)"] = clean
