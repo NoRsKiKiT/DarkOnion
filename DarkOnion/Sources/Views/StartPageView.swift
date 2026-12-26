@@ -59,71 +59,23 @@ struct StartPageView: View {
 
                     Spacer()
 
-                    HStack(spacing: 10) {
-                        // One-tap iOS Tor On/Off button (long-press opens Tor Control panel)
-                        Button {
-                            Haptics.medium()
-                            tor.toggleConnection()
-                        } label: {
-                            ZStack {
-                                Circle()
-                                    .fill(tor.phase.isConnected
-                                          ? Color(hex: "30B866")
-                                          : (isLight ? Color.white.opacity(0.78) : Color(hex: "1C1C20").opacity(0.88)))
-                                    .overlay(
-                                        Circle().strokeBorder(
-                                            tor.phase.isConnected
-                                                ? Color(hex: "30B866")
-                                                : (isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.14)),
-                                            lineWidth: 0.75
-                                        )
-                                    )
-                                if case .connecting(let progress, _) = tor.phase {
-                                    Circle()
-                                        .trim(from: 0, to: CGFloat(max(0.1, Double(progress) / 100.0)))
-                                        .stroke(Color(hex: "FF9500"), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
-                                        .rotationEffect(.degrees(-90))
-                                        .padding(2)
-                                        .animation(.easeOut(duration: 0.3), value: progress)
-                                }
-                                Image(systemName: "power")
-                                    .font(.system(size: 17, weight: .semibold))
-                                    .foregroundStyle(
-                                        tor.phase.isConnected
-                                            ? Color.white
-                                            : (tor.phase.isConnecting ? Color(hex: "FF9500") : ThemePalette.primaryText(highContrast: true).opacity(0.88))
-                                    )
-                            }
-                            .frame(width: 40, height: 40)
+                    Button {
+                        Haptics.light(); store.showSettings = true
+                    } label: {
+                        ZStack {
+                            LiquidGlassBackground(shape: Circle(), tintOpacity: settings.glassOpacity * 0.85, interactive: true, specularStrength: 0.9)
+                            Image(systemName: "gearshape")
+                                .font(.system(size: 18, weight: .medium))
+                                .foregroundStyle(ThemePalette.primaryText(highContrast: true).opacity(0.9))
                         }
-                        .buttonStyle(LiquidPressStyle())
-                        .accessibilityLabel(tor.phase.isConnected ? L10n.t("Выключить Tor", "Disconnect Tor") : L10n.t("Включить Tor", "Connect Tor"))
-                        .contextMenu {
-                            Button(L10n.t("Управление Tor (Авто / Мосты)", "Tor Control (Auto / Bridges)"), systemImage: "slider.horizontal.3") { onOpenTorSheet() }
-                            Button(L10n.t("Мосты и пинг", "Bridges & Ping"), systemImage: "antenna.radiowaves.left.and.right") { store.showBridgesSheet = true }
-                            if tor.phase.isConnected {
-                                Button(L10n.t("Новая цепочка", "New Circuit"), systemImage: "arrow.triangle.2.circlepath") { tor.requestNewCircuit() }
-                            }
-                        }
-
-                        Button {
-                            Haptics.light(); store.showSettings = true
-                        } label: {
-                            ZStack {
-                                LiquidGlassBackground(shape: Circle(), tintOpacity: settings.glassOpacity * 0.85, interactive: true, specularStrength: 0.9)
-                                Image(systemName: "gearshape")
-                                    .font(.system(size: 18, weight: .medium))
-                                    .foregroundStyle(ThemePalette.primaryText(highContrast: true).opacity(0.9))
-                            }
-                            .frame(width: 40, height: 40)
-                        }
-                        .buttonStyle(LiquidPressStyle())
-                        .contextMenu {
-                            Button(L10n.t("Управление Tor", "Tor Control"), systemImage: "shield.lefthalf.filled") { onOpenTorSheet() }
-                            Button(L10n.t("Новая цепочка", "New Circuit"), systemImage: "arrow.triangle.2.circlepath") { tor.requestNewCircuit() }
-                            Button(L10n.t("Оффлайн-архив", "Offline Archive"), systemImage: "tray.full") { store.showOfflineArchive = true }
-                            Button(L10n.t("Мосты и пинг", "Bridges & Ping"), systemImage: "antenna.radiowaves.left.and.right") { store.showBridgesSheet = true }
-                        }
+                        .frame(width: 40, height: 40)
+                    }
+                    .buttonStyle(LiquidPressStyle())
+                    .contextMenu {
+                        Button(L10n.t("Управление Tor", "Tor Control"), systemImage: "shield.lefthalf.filled") { onOpenTorSheet() }
+                        Button(L10n.t("Новая цепочка", "New Circuit"), systemImage: "arrow.triangle.2.circlepath") { tor.requestNewCircuit() }
+                        Button(L10n.t("Оффлайн-архив", "Offline Archive"), systemImage: "tray.full") { store.showOfflineArchive = true }
+                        Button(L10n.t("Мосты и пинг", "Bridges & Ping"), systemImage: "antenna.radiowaves.left.and.right") { store.showBridgesSheet = true }
                     }
                 }
                 .padding(.top, metrics.isCompact ? 10 : 18)

@@ -91,6 +91,7 @@ final class BrowserStore: ObservableObject {
     var videoPiPCommand: (() -> Void)?
     var toggleDarkCSSCommand: ((Bool) -> Void)?
     var applyComicStripCommand: ((Bool) -> Void)?
+    var applyPageZoomCommand: ((Double) -> Void)?
     var clearFindCommand: (() -> Void)?
     var rescanVideosCommand: (() -> Void)?
     var pickActiveVideoCommand: (() -> Void)?

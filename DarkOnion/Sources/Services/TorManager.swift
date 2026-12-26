@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import Network
+import CFNetwork
 import Darwin
 import ActivityKit
 @preconcurrency import CTor
@@ -27,6 +28,8 @@ final class TorManager: ObservableObject {
     @Published private(set) var circuitHops: [TorCircuitHop] = []
     @Published private(set) var logs: [String] = []
     @Published private(set) var isExternalVPNActive: Bool = false
+    @Published private(set) var detectedVPNInterface: String = ""
+    @Published private(set) var vpnDetectionReason: String = ""
     @Published private(set) var currentNetworkKind: NetworkKind = .other
     @Published private(set) var isSpeedTesting: Bool = false
     @Published private(set) var lastSpeedTest: TorSpeedTestResult?
@@ -101,38 +104,117 @@ final class TorManager: ObservableObject {
         let m = NWPathMonitor()
         m.pathUpdateHandler = { [weak self] path in
             let kind: NetworkKind = path.usesInterfaceType(.wifi) ? .wifi : (path.usesInterfaceType(.cellular) ? .cellular : .other)
+            let pathVPN = path.availableInterfaces.first(where: {
+                $0.type == .other && Self.isVPNInterfaceName($0.name)
+            })?.name
             Task { @MainActor in
-                self?.currentNetworkKind = kind
-                self?.refreshVPNStatus()
+                guard let self else { return }
+                self.currentNetworkKind = kind
+                self.refreshVPNStatus(pathVPNInterface: pathVPN)
+                // Delayed re-check because iOS tears down __SCOPED__ slightly after NWPath updates.
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                self.refreshVPNStatus()
             }
         }
         m.start(queue: DispatchQueue(label: "darkonion.netmon"))
         monitor = m
     }
 
-    func refreshVPNStatus() {
-        var foundVPN = false
+    private nonisolated static func isVPNInterfaceName(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return lower.hasPrefix("utun")
+            || lower.hasPrefix("ipsec")
+            || lower.hasPrefix("ppp")
+            || lower.hasPrefix("wg")
+            || lower.hasPrefix("tun")
+            || lower.hasPrefix("tap")
+    }
+
+    private nonisolated static func isRealTunnelAddress(_ ip: String) -> Bool {
+        if ip.isEmpty { return false }
+        // Exclude loopback, link-local, and RFC 7335 cellular CLAT/464XLAT (192.0.0.x)
+        if ip.hasPrefix("127.") || ip.hasPrefix("169.254.") || ip.hasPrefix("192.0.0.") || ip.hasPrefix("0.") {
+            return false
+        }
+        let lower = ip.lowercased()
+        if lower == "::1" || lower.hasPrefix("fe80:") || lower == "::" {
+            return false
+        }
+        return true
+    }
+
+    private func collectActiveTunnelInterfaces() -> Set<String> {
+        var result: Set<String> = []
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
-        if getifaddrs(&ifaddr) == 0, let first = ifaddr {
-            defer { freeifaddrs(ifaddr) }
-            var ptr: UnsafeMutablePointer<ifaddrs>? = first
-            while let current = ptr {
-                let name = String(cString: current.pointee.ifa_name)
-                let flags = Int32(current.pointee.ifa_flags)
-                let isUp = (flags & IFF_UP) != 0 && (flags & IFF_RUNNING) != 0
-                if isUp, (name.hasPrefix("utun") || name.hasPrefix("ipsec") || name.hasPrefix("ppp") || name.hasPrefix("wg") || name.hasPrefix("tun")),
-                   let addr = current.pointee.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET) {
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return result }
+        defer { freeifaddrs(ifaddr) }
+        var ptr: UnsafeMutablePointer<ifaddrs>? = first
+        while let current = ptr {
+            let name = String(cString: current.pointee.ifa_name)
+            let flags = Int32(current.pointee.ifa_flags)
+            let isUp = (flags & IFF_UP) != 0 && (flags & IFF_RUNNING) != 0
+            if isUp, Self.isVPNInterfaceName(name), let addr = current.pointee.ifa_addr {
+                let family = addr.pointee.sa_family
+                if family == UInt8(AF_INET) || family == UInt8(AF_INET6) {
                     var hostBuffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
                     if getnameinfo(addr, socklen_t(addr.pointee.sa_len), &hostBuffer, socklen_t(hostBuffer.count), nil, 0, NI_NUMERICHOST) == 0 {
                         let ip = String(cString: hostBuffer)
-                        if !ip.hasPrefix("127.") && !ip.hasPrefix("169.254.") { foundVPN = true }
+                        if Self.isRealTunnelAddress(ip) {
+                            result.insert(name)
+                        }
                     }
                 }
-                ptr = current.pointee.ifa_next
+            }
+            ptr = current.pointee.ifa_next
+        }
+        return result
+    }
+
+    func refreshVPNStatus(pathVPNInterface: String? = nil) {
+        let activeTunnels = collectActiveTunnelInterfaces()
+        let livePath = monitor?.currentPath
+        let resolvedPathVPN = pathVPNInterface ?? livePath?.availableInterfaces.first(where: {
+            $0.type == .other && Self.isVPNInterfaceName($0.name)
+        })?.name
+
+        var foundVPN = false
+        var matchedName = ""
+        var reason = "нет"
+
+        // Layer 1: NWPath actively routes internet traffic over a VPN tunnel interface.
+        // Zero false positives from idle iOS system utun0/IDS/Push/Wi-Fi Calling tunnels!
+        if let iface = resolvedPathVPN, activeTunnels.contains(iface) {
+            foundVPN = true
+            matchedName = iface
+            reason = "path"
+        }
+
+        // Layer 2: Cross-check CFNetworkCopySystemProxySettings()["__SCOPED__"] for Split-Tunnel VPNs.
+        // Skip utun0 (iOS internal services) and ipsec0 (carrier Wi-Fi Calling / VoWiFi) unless NWPath confirms them.
+        if !foundVPN,
+           let proxyDict = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any],
+           let scoped = proxyDict["__SCOPED__"] as? [String: Any] {
+            for key in scoped.keys.sorted() {
+                let lower = key.lowercased()
+                guard Self.isVPNInterfaceName(lower) else { continue }
+                if lower == "utun0" || lower == "ipsec0" { continue }
+                if activeTunnels.contains(key) {
+                    foundVPN = true
+                    matchedName = key
+                    reason = "scoped"
+                    break
+                }
             }
         }
+
         if isExternalVPNActive != foundVPN {
             isExternalVPNActive = foundVPN
+        }
+        if detectedVPNInterface != matchedName {
+            detectedVPNInterface = matchedName
+        }
+        if vpnDetectionReason != reason {
+            vpnDetectionReason = reason
         }
     }
 
@@ -568,12 +650,15 @@ final class TorManager: ObservableObject {
                         self.syncLiveActivity(); Haptics.error()
                         return
                     }
-                    // Prompt Tor to re-check circuits immediately after re-enabling network
-                    controller.getInfoForKeys(["status/circuit-established"]) { [weak self] values in
-                        Task { @MainActor in
-                            guard let self, self.connectAttemptID == attemptID else { return }
-                            if values.first == "1" {
-                                self.finishConnection(controller: controller, label: chosenLabel)
+                    // Do NOT trust stale circuit-established immediately after changing bridges/DisableNetwork;
+                    // wait for the fresh bootstrap/circuit observer events instead.
+                    if plan.confs.isEmpty && plan.resets.isEmpty {
+                        controller.getInfoForKeys(["status/circuit-established"]) { [weak self] values in
+                            Task { @MainActor in
+                                guard let self, self.connectAttemptID == attemptID else { return }
+                                if values.first == "1" {
+                                    self.finishConnection(controller: controller, label: chosenLabel, attemptID: attemptID)
+                                }
                             }
                         }
                     }
@@ -609,7 +694,7 @@ final class TorManager: ObservableObject {
                 let summary = arguments?["SUMMARY"] ?? "Подключение…"
                 Task { @MainActor in
                     guard let self, self.connectAttemptID == attemptID else { return }
-                    if progress >= 100 { self.finishConnection(controller: controller, label: chosenLabel) }
+                    if progress >= 100 { self.finishConnection(controller: controller, label: chosenLabel, attemptID: attemptID) }
                     else if !self.phase.isConnected {
                         self.phase = .connecting(progress: max(12, progress), summary: Self.localizeBootstrap(summary))
                         self.syncLiveActivity()
@@ -626,7 +711,7 @@ final class TorManager: ObservableObject {
         circuitObserver = controller.addObserver(forCircuitEstablished: { [weak self] established in
             Task { @MainActor in
                 guard let self, self.connectAttemptID == attemptID, established else { return }
-                self.finishConnection(controller: controller, label: chosenLabel)
+                self.finishConnection(controller: controller, label: chosenLabel, attemptID: attemptID)
             }
         })
     }
@@ -647,12 +732,12 @@ final class TorManager: ObservableObject {
         }
     }
 
-    private func finishConnection(controller: TorController, label: String) {
-        guard !phase.isConnected else { return }
+    private func finishConnection(controller: TorController, label: String, attemptID: UUID) {
+        guard !phase.isConnected, connectAttemptID == attemptID else { return }
         failoverWatchdog?.cancel()
         controller.getSocks5Address { [weak self] host, portNum, error in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.connectAttemptID == attemptID, !self.phase.isConnected else { return }
                 guard error == nil, let portValue = portNum?.uint16Value, portValue > 0 else {
                     self.phase = .error(error?.localizedDescription ?? "Не получен SOCKS5-порт"); self.syncLiveActivity(); return
                 }
@@ -792,6 +877,7 @@ final class TorManager: ObservableObject {
                   let nodes = built.nodes else { return }
             controller.resolveCountries(of: nodes, testCapabilities: true) {
                 Task { @MainActor in
+                    guard self.phase.isConnected else { return }
                     let roles = ["Вход", "Узел", "Выход"]
                     self.circuitHops = nodes.prefix(3).enumerated().map { idx, node in
                         TorCircuitHop(id: "\(idx)-\(node.fingerprint ?? UUID().uuidString)", role: roles[min(idx, 2)], nickname: node.nickName ?? "Relay", ip: node.ipv4Address ?? "Скрыт", countryCode: node.countryCode ?? "", countryName: node.localizedCountryName ?? "Tor")
@@ -818,7 +904,8 @@ final class TorManager: ObservableObject {
     // MARK: - Live Activity & Dynamic Island Updates
 
     private func syncLiveActivity() {
-        guard AppSettings.shared.liveActivityEnabled, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        guard AppSettings.shared.liveActivityEnabled else { endLiveActivity(); return }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let progress: Int
         if case .connecting(let p, _) = phase { progress = p } else if phase.isConnected { progress = 100 } else { progress = 0 }
         let isErr: Bool

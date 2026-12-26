@@ -122,18 +122,38 @@ struct SettingsView: View {
                     .listRowBackground(rowBg)
                 }
 
-                // Group 3: Personalization (Theme + Font + App Icon + Wallpapers all in one place)
+                // Group 3: Personalization (Theme + Accent + Font + App Icon + Wallpapers)
                 Section {
                     NavigationLink { personalizationSubmenu } label: {
-                        compactRow("paintpalette.fill", Color(hex: "9B51E0"),
+                        compactRow("paintpalette.fill", settings.accentPalette.color,
                                    L10n.t("Персонализация", "Personalization"),
-                                   "\(settings.themeMode.title) • \(settings.selectedAppIcon.title)", showChevron: false)
+                                   "\(settings.themeMode.title) • \(settings.accentPalette.title)", showChevron: false)
                     }
                     .listRowBackground(rowBg)
                 }
 
-                // Group 4: Storage & Updates
+                // Group 4: Storage, History & Updates
                 Section {
+                    Button {
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { browser.showDownloadsSheet = true }
+                    } label: {
+                        compactRow("arrow.down.circle.fill", Color(hex: "0A84FF"),
+                                   L10n.t("Загрузки", "Downloads"),
+                                   nil)
+                    }
+                    .listRowBackground(rowBg)
+
+                    Button {
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { browser.showHistorySheet = true }
+                    } label: {
+                        compactRow("clock.arrow.circlepath", Color(hex: "636366"),
+                                   L10n.t("История", "History"),
+                                   nil)
+                    }
+                    .listRowBackground(rowBg)
+
                     Button {
                         dismiss()
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { browser.showOfflineArchive = true }
@@ -245,26 +265,66 @@ struct SettingsView: View {
                     ForEach(SearchEngine.allCases) { eng in Text("\(eng.title) \(eng.isOnion ? "(.onion)" : "")").tag(eng) }
                 }.listRowBackground(rowBg)
             }
-            Section(L10n.t("Сеть и VPN", "Network & VPN")) {
+            Section(L10n.t("Сеть, Tor и мосты", "Network, Tor & Bridges")) {
                 HStack {
                     Text(L10n.t("Внешний VPN", "External VPN"))
                     Spacer()
-                    Text(tor.isExternalVPNActive ? L10n.t("Активен", "Active") : L10n.t("Нет", "No"))
+                    Text(tor.isExternalVPNActive
+                         ? (tor.detectedVPNInterface.isEmpty ? L10n.t("Активен", "Active") : "\(L10n.t("Активен", "Active")) (\(tor.detectedVPNInterface))")
+                         : L10n.t("Не обнаружен", "Not detected"))
+                        .font(.system(size: 13.5))
                         .foregroundStyle(tor.isExternalVPNActive ? ThemePalette.online : .secondary)
+                    Button {
+                        Haptics.light()
+                        tor.refreshVPNStatus()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(settings.accentPalette.color)
+                    }
+                    .buttonStyle(.plain)
                 }.listRowBackground(rowBg)
-                Toggle(L10n.t("Автоподключение Tor при запуске", "Auto-connect Tor on launch"), isOn: $settings.autoConnectTor).listRowBackground(rowBg)
-                Toggle(L10n.t("Авто-смена моста при обрыве (15с)", "Auto-failover bridge on stall"), isOn: $settings.autoFailoverBridges).listRowBackground(rowBg)
-                Toggle(L10n.t("Live Activity / Dynamic Island", "Live Activity / Dynamic Island"), isOn: $settings.liveActivityEnabled).listRowBackground(rowBg)
-                Toggle(L10n.t("Kill-Switch (строго через Tor)", "Kill-Switch (fail-closed)"), isOn: $settings.failClosedKillSwitch).listRowBackground(rowBg)
+                Picker(L10n.t("Страна выхода Tor", "Tor exit country"), selection: $settings.exitCountryCode) {
+                    ForEach(TorCountryOption.presets) { opt in
+                        Text("\(opt.flag) \(opt.code.isEmpty ? L10n.t("Авто", "Auto") : opt.name)").tag(opt.code)
+                    }
+                }.listRowBackground(rowBg)
                 TextField(L10n.t("Исключить страны выхода (RU, BY)", "Exclude exit countries"), text: $settings.excludeCountries)
                     .autocorrectionDisabled().textInputAutocapitalization(.characters).listRowBackground(rowBg)
+                Toggle(L10n.t("Автоподключение Tor при запуске", "Auto-connect Tor on launch"), isOn: $settings.autoConnectTor).listRowBackground(rowBg)
+                Toggle(L10n.t("Авто-обновление мостов РФ", "Auto-update RU bridges"), isOn: $settings.autoUpdateBridges).listRowBackground(rowBg)
+                Toggle(L10n.t("Предпочитать obfs4 (вместо WebTunnel)", "Prefer obfs4 over WebTunnel"), isOn: $settings.preferObfs4OverWebTunnel).listRowBackground(rowBg)
+                Toggle(L10n.t("Авто-смена моста при зависании (40с)", "Auto-failover bridge on stall (40s)"), isOn: $settings.autoFailoverBridges).listRowBackground(rowBg)
+                Toggle(L10n.t("Live Activity / Dynamic Island", "Live Activity / Dynamic Island"), isOn: $settings.liveActivityEnabled).listRowBackground(rowBg)
+                Toggle(L10n.t("Kill-Switch (строго через Tor)", "Kill-Switch (fail-closed)"), isOn: $settings.failClosedKillSwitch).listRowBackground(rowBg)
+                TextField(L10n.t("Свой URL списка мостов (опц.)", "Custom bridge feed URL (opt.)"), text: $settings.bridgeFeedURL)
+                    .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never).listRowBackground(rowBg)
+            }
+            Section(L10n.t("Медиа и страницы", "Media & Pages")) {
+                Toggle(L10n.t("Кнопка скачивания в видеоплеере", "In-player video download button"), isOn: $settings.videoHUDEnabled).listRowBackground(rowBg)
+                Toggle(L10n.t("Блокировать автовоспроизведение видео", "Block video autoplay"), isOn: $settings.blockAutoplay).listRowBackground(rowBg)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(L10n.t("Масштаб страниц по умолчанию", "Default page zoom")).font(ThemePalette.uiFont(14.5))
+                        Spacer()
+                        Text("\(Int((settings.defaultPageZoom * 100).rounded()))%")
+                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(settings.accentPalette.color)
+                    }
+                    Slider(value: $settings.defaultPageZoom, in: 0.85...1.25, step: 0.05)
+                        .tint(settings.accentPalette.color)
+                        .onChange(of: settings.defaultPageZoom) { _, newZoom in
+                            browser.applyPageZoomCommand?(newZoom)
+                        }
+                }.listRowBackground(rowBg)
+                Toggle(L10n.t("Предпросмотр ссылок (Peek)", "Link previews (Peek)"), isOn: $settings.linkPreviewsEnabled).listRowBackground(rowBg)
+                Toggle(L10n.t("Свайп назад/вперёд по краю", "Edge swipe back/forward"), isOn: $settings.edgeSwipeNavigation).listRowBackground(rowBg)
+                Toggle(L10n.t("Версия для ПК по умолчанию", "Desktop mode by default"), isOn: $settings.defaultDesktopMode).listRowBackground(rowBg)
             }
             Section(L10n.t("Поведение браузера", "Browser")) {
-                Toggle(L10n.t("Видео плеер HUD (±10с, скорость, PiP)", "Video HUD (±10s, speed, PiP)"), isOn: $settings.videoHUDEnabled).listRowBackground(rowBg)
                 Toggle(L10n.t("Скрывать панель при прокрутке", "Collapse bar on scroll"), isOn: $settings.autoHideBarOnScroll).listRowBackground(rowBg)
                 Toggle(L10n.t("Свайп по капсуле меняет вкладки", "Swipe capsule to switch tabs"), isOn: $settings.swipeBarSwitchesTabs).listRowBackground(rowBg)
                 Toggle(L10n.t("Тянуть вниз для обновления", "Pull to refresh"), isOn: $settings.pullToRefreshEnabled).listRowBackground(rowBg)
-                Toggle(L10n.t("Версия для ПК по умолчанию", "Desktop mode by default"), isOn: $settings.defaultDesktopMode).listRowBackground(rowBg)
                 Toggle(L10n.t("Восстанавливать вкладки", "Restore tabs"), isOn: $settings.restoreLastSession).listRowBackground(rowBg)
                 Toggle(L10n.t("Карточка «Отчёт Tor» на главной", "Show Tor Report card"), isOn: $settings.showTorReportCard).listRowBackground(rowBg)
             }
@@ -312,6 +372,11 @@ struct SettingsView: View {
                 Text(settings.adBlockMode.description).font(ThemePalette.uiFont(12)).foregroundStyle(.secondary).listRowBackground(rowBg)
                 Toggle(L10n.t("Анти-редирект (блокировать авто-вкладки)", "Anti-Redirect (block ad tabs)"), isOn: $settings.antiRedirectEnabled).listRowBackground(rowBg)
                 HStack {
+                    Text(L10n.t("Заблокировано трекеров", "Blocked trackers"))
+                    Spacer()
+                    Text("\(settings.totalBlockedTrackers)").foregroundStyle(ThemePalette.online).font(.system(size: 13.5, design: .monospaced))
+                }.listRowBackground(rowBg)
+                HStack {
                     Text(L10n.t("Заблокировано редиректов", "Blocked redirects"))
                     Spacer()
                     Text("\(settings.totalBlockedRedirects)").foregroundStyle(ThemePalette.online).font(.system(size: 13.5, design: .monospaced))
@@ -322,13 +387,24 @@ struct SettingsView: View {
                     ForEach(CookieBannerMode.allCases) { c in Text(c.title).tag(c) }
                 }.pickerStyle(.segmented).listRowBackground(rowBg)
             }
-            Section(L10n.t("Защита страниц", "Page Protection")) {
+            Section(L10n.t("Защита страниц и данных", "Page & Data Protection")) {
                 Picker(L10n.t("Уровень", "Level"), selection: $settings.securityLevel) {
                     ForEach(SecurityLevel.allCases) { lvl in Text(lvl.title).tag(lvl) }
                 }.listRowBackground(rowBg)
+                Toggle(L10n.t("Скрывать отпечаток User-Agent", "Randomize User-Agent"), isOn: $settings.randomizeUserAgent).listRowBackground(rowBg)
+                Toggle(L10n.t("Предлагать сохранять пароли", "Offer to save passwords"), isOn: $settings.offerSavePasswords).listRowBackground(rowBg)
                 Toggle(L10n.t("Блокировать всплывающие окна", "Block popups"), isOn: $settings.blockPopups).listRowBackground(rowBg)
                 Toggle(L10n.t("Спрашивать перед внешними app", "Confirm external apps"), isOn: $settings.confirmExternalApps).listRowBackground(rowBg)
                 Toggle(L10n.t("Сохранять историю", "Save history"), isOn: $settings.saveHistory).listRowBackground(rowBg)
+                NavigationLink { siteRulesSubmenu } label: {
+                    HStack {
+                        Text(L10n.t("Правила для сайтов", "Per-site rules"))
+                        Spacer()
+                        Text("\(settings.sitePreferences.count)")
+                            .font(.system(size: 13.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                }.listRowBackground(rowBg)
             }
             Section(L10n.t("Очистка", "Wipe")) {
                 Button(L10n.t("Очистить кэш, cookies и историю", "Clear cache, cookies & history"), role: .destructive) { showWipeConfirm = true }.listRowBackground(rowBg)
@@ -345,6 +421,50 @@ struct SettingsView: View {
             Button(L10n.t("Удалить всё", "Delete all"), role: .destructive) { Task { await browser.wipeAllBrowsingData(includeVault: true) } }
             Button(L10n.t("Отмена", "Cancel"), role: .cancel) {}
         }
+    }
+
+    private var siteRulesSubmenu: some View {
+        let hosts = settings.sitePreferences.keys.sorted()
+        return List {
+            if hosts.isEmpty {
+                Text(L10n.t("Нет сохранённых правил для сайтов.", "No saved per-site rules."))
+                    .foregroundStyle(.secondary)
+                    .listRowBackground(rowBg)
+            } else {
+                ForEach(hosts, id: \.self) { host in
+                    let pref = settings.sitePreferences[host]
+                    let summaryParts: [String] = [
+                        pref?.allowJavaScript == false ? "JS выкл" : nil,
+                        pref?.desktopMode == true ? "ПК-версия" : nil,
+                        pref?.adBlockOverride.map { "AdBlock: \($0.title)" },
+                        pref?.cookieModeOverride.map { "Cookies: \($0.title)" },
+                        pref?.antiRedirectEnabled == false ? "Редирект вкл" : nil,
+                        pref?.forceDarkCSS == true ? "OLED CSS" : nil
+                    ].compactMap { $0 }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(host).font(ThemePalette.uiFont(14.5, weight: .semibold)).foregroundStyle(textPrimary)
+                        Text(summaryParts.isEmpty ? L10n.t("Индивидуальные правила", "Custom overrides") : summaryParts.joined(separator: " • "))
+                        .font(ThemePalette.uiFont(12))
+                        .foregroundStyle(textSecondary)
+                    }
+                    .listRowBackground(rowBg)
+                    .swipeActions {
+                        Button(L10n.t("Удалить", "Delete"), role: .destructive) {
+                            settings.sitePreferences.removeValue(forKey: host)
+                        }
+                    }
+                }
+                Section {
+                    Button(L10n.t("Сбросить все правила", "Clear all rules"), role: .destructive) {
+                        settings.sitePreferences.removeAll()
+                    }.listRowBackground(rowBg)
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(bg.ignoresSafeArea())
+        .navigationTitle(L10n.t("Правила для сайтов", "Site Rules"))
     }
 
     private var personalizationSubmenu: some View {
@@ -593,8 +713,25 @@ private struct DiagnosticsView: View {
                 infoRow("Tor", "0.4.9.18 (CTor)")
                 infoRow("Transports", "Lyrebird 0.10.1 / Snowflake 2.15.4")
                 infoRow(L10n.t("Сеть", "Network"), tor.currentNetworkKind.title)
-                infoRow(L10n.t("Внешний VPN", "External VPN"), tor.isExternalVPNActive ? L10n.t("Активен", "Active") : L10n.t("Нет", "No"))
+                infoRow(
+                    L10n.t("Внешний VPN", "External VPN"),
+                    tor.isExternalVPNActive
+                        ? "\(tor.detectedVPNInterface.isEmpty ? L10n.t("Активен", "Active") : tor.detectedVPNInterface) (\(tor.vpnDetectionReason))"
+                        : L10n.t("Не обнаружен", "Not detected")
+                )
+                Button {
+                    Haptics.light()
+                    tor.refreshVPNStatus()
+                } label: {
+                    HStack {
+                        Text(L10n.t("Перепроверить статус VPN", "Re-check VPN status"))
+                            .foregroundStyle(settings.accentPalette.color)
+                        Spacer()
+                        Image(systemName: "arrow.clockwise").foregroundStyle(settings.accentPalette.color)
+                    }
+                }.listRowBackground(ThemePalette.surface(mode: settings.themeMode))
                 infoRow("AdBlock", settings.adBlockMode.title)
+                infoRow(L10n.t("Трекеров блок.", "Trackers blocked"), "\(settings.totalBlockedTrackers)")
                 infoRow(L10n.t("Редиректов блок.", "Redirects blocked"), "\(settings.totalBlockedRedirects)")
                 infoRow(L10n.t("Мостов в базе", "Bridges"), "\(bridgeStore.bridges.count)")
                 infoRow(L10n.t("Шрифт UI", "UI Font"), "\(settings.uiFontWeightTitle) • \(Int((settings.uiFontScale * 100).rounded()))%")

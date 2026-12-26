@@ -62,7 +62,13 @@ struct DarkOnionApp: App {
                     isActive: newPhase == .active,
                     isBackground: newPhase == .background
                 )
-                if newPhase == .background {
+                if newPhase == .active {
+                    tor.refreshVPNStatus()
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 700_000_000)
+                        tor.refreshVPNStatus()
+                    }
+                } else if newPhase == .background {
                     browser.flushPendingSaves()
                     PasswordManagerService.shared.lock()
                 }

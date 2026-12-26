@@ -96,7 +96,9 @@ struct TorControlSheet: View {
                         HStack(spacing: 12) {
                             TelegramSquircleIcon(symbol: "checkmark.shield.fill", colors: [Color(hex: "30B866")], size: 28)
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(L10n.t("Внешний VPN активен", "External VPN Active"))
+                                Text(tor.detectedVPNInterface.isEmpty
+                                     ? L10n.t("Внешний VPN активен", "External VPN Active")
+                                     : L10n.t("Внешний VPN (\(tor.detectedVPNInterface))", "External VPN (\(tor.detectedVPNInterface))"))
                                     .font(ThemePalette.uiFont(14.5, weight: .medium))
                                     .foregroundStyle(textPrimary)
                                 Text(L10n.t("Tor работает поверх вашего VPN", "Tor routes over your VPN"))
@@ -246,6 +248,7 @@ struct TorControlSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
+                        tor.refreshVPNStatus()
                         tor.syncTorLogFile()
                         Task { await tor.measureLocalTorRTT() }
                         tor.refreshCircuits()

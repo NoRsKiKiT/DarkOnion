@@ -72,7 +72,7 @@ struct WebViewContainer: UIViewRepresentable {
     private func buildWebView(coordinator: Coordinator) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
-        config.mediaTypesRequiringUserActionForPlayback = []
+        config.mediaTypesRequiringUserActionForPlayback = settings.blockAutoplay ? .all : []
         config.allowsPictureInPictureMediaPlayback = true
 
         let dataStore: WKWebsiteDataStore
@@ -116,7 +116,7 @@ struct WebViewContainer: UIViewRepresentable {
             ucc.addUserScript(WKUserScript(source: ContentBlockerService.cookieBannerScriptSource(mode: effectiveCookie), injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
         if settings.videoHUDEnabled {
-            ucc.addUserScript(WKUserScript(source: ContentBlockerService.videoEnhancerScriptSource, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
+            ucc.addUserScript(WKUserScript(source: ContentBlockerService.videoEnhancerScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         }
         if settings.offerSavePasswords && tab.scope != .incognito {
             ucc.addUserScript(WKUserScript(source: ContentBlockerService.passwordFormScriptSource, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
@@ -148,8 +148,9 @@ struct WebViewContainer: UIViewRepresentable {
         #endif
         webView.navigationDelegate = coordinator
         webView.uiDelegate = coordinator
-        webView.allowsBackForwardNavigationGestures = true
-        webView.allowsLinkPreview = true
+        webView.allowsBackForwardNavigationGestures = settings.edgeSwipeNavigation
+        webView.allowsLinkPreview = settings.linkPreviewsEnabled
+        webView.pageZoom = CGFloat(max(0.85, min(1.25, settings.defaultPageZoom)))
         webView.isOpaque = false
         let bg = ThemePalette.isLight ? UIColor(red: 0.96, green: 0.96, blue: 0.97, alpha: 1) : (settings.pureOLEDBlack ? .black : UIColor(red: 0.07, green: 0.07, blue: 0.09, alpha: 1))
         webView.backgroundColor = bg
@@ -162,7 +163,7 @@ struct WebViewContainer: UIViewRepresentable {
         webView.customUserAgent = Self.userAgent(desktop: desktop, randomize: settings.randomizeUserAgent)
 
         let imgPress = UILongPressGestureRecognizer(target: coordinator, action: #selector(Coordinator.handleImageLongPress(_:)))
-        imgPress.minimumPressDuration = 0.46
+        imgPress.minimumPressDuration = 0.28
         imgPress.delegate = coordinator
         webView.addGestureRecognizer(imgPress)
 
@@ -281,6 +282,9 @@ struct WebViewContainer: UIViewRepresentable {
                 } else {
                     webView.evaluateJavaScript("var el=document.getElementById('darkonion-comic-strip'); if(el) el.remove();", completionHandler: nil)
                 }
+            }
+            store.applyPageZoomCommand = { [weak webView] zoom in
+                webView?.pageZoom = CGFloat(max(0.85, min(1.25, zoom)))
             }
             store.listAllVideosCommand = { [weak webView] in
                 webView?.evaluateJavaScript("window.__darkOnionListAllVideos && window.__darkOnionListAllVideos();", completionHandler: nil)

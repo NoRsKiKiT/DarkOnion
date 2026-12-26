@@ -35,6 +35,10 @@ final class AppSettings: ObservableObject {
     @Published var pullToRefreshEnabled: Bool { didSet { save(pullToRefreshEnabled, "pullToRefreshEnabled") } }
     @Published var swipeBarSwitchesTabs: Bool { didSet { save(swipeBarSwitchesTabs, "swipeBarSwitchesTabs") } }
     @Published var defaultDesktopMode: Bool { didSet { save(defaultDesktopMode, "defaultDesktopMode") } }
+    @Published var blockAutoplay: Bool { didSet { save(blockAutoplay, "blockAutoplay") } }
+    @Published var edgeSwipeNavigation: Bool { didSet { save(edgeSwipeNavigation, "edgeSwipeNavigation") } }
+    @Published var linkPreviewsEnabled: Bool { didSet { save(linkPreviewsEnabled, "linkPreviewsEnabled") } }
+    @Published var defaultPageZoom: Double { didSet { save(defaultPageZoom, "defaultPageZoom") } }
     @Published var restoreLastSession: Bool { didSet { save(restoreLastSession, "restoreLastSession") } }
     @Published var panicShakeEnabled: Bool { didSet { save(panicShakeEnabled, "panicShakeEnabled") } }
     @Published var doubleTapPanicAction: Bool { didSet { save(doubleTapPanicAction, "doubleTapPanicAction") } }
@@ -122,6 +126,10 @@ final class AppSettings: ObservableObject {
             "pullToRefreshEnabled": true,
             "swipeBarSwitchesTabs": true,
             "defaultDesktopMode": false,
+            "blockAutoplay": false,
+            "edgeSwipeNavigation": true,
+            "linkPreviewsEnabled": true,
+            "defaultPageZoom": 1.0,
             "restoreLastSession": true,
             "panicShakeEnabled": true,
             "doubleTapPanicAction": false,
@@ -198,6 +206,11 @@ final class AppSettings: ObservableObject {
         pullToRefreshEnabled = defaults.bool(forKey: "pullToRefreshEnabled")
         swipeBarSwitchesTabs = defaults.bool(forKey: "swipeBarSwitchesTabs")
         defaultDesktopMode = defaults.bool(forKey: "defaultDesktopMode")
+        blockAutoplay = defaults.bool(forKey: "blockAutoplay")
+        edgeSwipeNavigation = defaults.bool(forKey: "edgeSwipeNavigation")
+        linkPreviewsEnabled = defaults.bool(forKey: "linkPreviewsEnabled")
+        let storedZoom = defaults.double(forKey: "defaultPageZoom")
+        defaultPageZoom = storedZoom >= 0.85 && storedZoom <= 1.25 ? storedZoom : 1.0
         restoreLastSession = defaults.bool(forKey: "restoreLastSession")
         panicShakeEnabled = defaults.bool(forKey: "panicShakeEnabled")
         doubleTapPanicAction = defaults.bool(forKey: "doubleTapPanicAction")
