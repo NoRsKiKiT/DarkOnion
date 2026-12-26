@@ -450,14 +450,224 @@ final class ContentBlockerService {
           host.appendChild(btn);
         } catch(e) {}
       }
+      function findBestPiPVideo() {
+        var vs = document.querySelectorAll ? document.querySelectorAll('video') : [];
+        for (var i = 0; i < vs.length; i++) {
+          if (!vs[i].paused && !vs[i].ended && vs[i].readyState >= 2) return vs[i];
+        }
+        if (lastActiveVideo && lastActiveVideo.readyState >= 1) return lastActiveVideo;
+        return vs.length ? vs[0] : null;
+      }
+      function enablePiPAttrs(video) {
+        try {
+          video.disablePictureInPicture = false;
+          video.setAttribute('playsinline', '');
+          video.setAttribute('webkit-playsinline', '');
+          video.setAttribute('autopictureinpicture', '');
+        } catch(e) {}
+      }
+      window.__darkOnionTogglePiP = function() {
+        var v = findBestPiPVideo();
+        if (!v) return false;
+        enablePiPAttrs(v);
+        try {
+          if (typeof v.webkitSetPresentationMode === 'function') {
+            var next = v.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture';
+            v.webkitSetPresentationMode(next);
+            return true;
+          }
+          if (document.pictureInPictureElement) {
+            document.exitPictureInPicture();
+            return true;
+          }
+          if (typeof v.requestPictureInPicture === 'function') {
+            v.requestPictureInPicture().catch(function(){});
+            return true;
+          }
+        } catch(e) {}
+        return false;
+      };
+      window.__darkOnionEnterPiPIfPlaying = function() {
+        var vs = document.querySelectorAll ? document.querySelectorAll('video') : [];
+        var v = null;
+        for (var i = 0; i < vs.length; i++) {
+          if (!vs[i].paused && !vs[i].ended && vs[i].readyState >= 2) { v = vs[i]; break; }
+        }
+        if (!v) return false;
+        enablePiPAttrs(v);
+        try {
+          if (typeof v.webkitSetPresentationMode === 'function' && v.webkitPresentationMode !== 'picture-in-picture') {
+            v.webkitSetPresentationMode('picture-in-picture');
+            return true;
+          }
+          if (!document.pictureInPictureElement && typeof v.requestPictureInPicture === 'function') {
+            v.requestPictureInPicture().catch(function(){});
+            return true;
+          }
+        } catch(e) {}
+        return false;
+      };
       document.addEventListener('playing', function(e) {
         if (e.target && e.target.tagName === 'VIDEO') {
           lastActiveVideo = e.target;
+          enablePiPAttrs(e.target);
           attachPlayerButton(e.target);
         }
       }, true);
     })();
     """#
+
+    // Real-Time In-Page Webpage + Image Text Overlay Translator (auto-translates visible text & comic panels!)
+    static func livePageTranslateScriptSource(target: String = "ru") -> String {
+        let safeTarget = target == "en" ? "en" : "ru"
+        return #"""
+        (function() {
+          var targetLang = "\#(safeTarget)";
+          if (window.__doTranslateActive) {
+            window.__doRestoreOriginal && window.__doRestoreOriginal();
+            return 'restored';
+          }
+          window.__doTranslateActive = true;
+          window.__doOrigTextNodes = [];
+          window.__doTranslatedImgs = new Set();
+          window.__doPendingTextBatch = [];
+          window.__doTextBatchSeq = 0;
+          window.__doBatchMap = {};
+
+          function notify(payload) {
+            try { window.webkit.messageHandlers.darkOnionStats.postMessage(payload); } catch(e) {}
+          }
+
+          // Floating Glass Pill badge to revert back to original anytime
+          var pill = document.getElementById('darkonion-translate-pill');
+          if (!pill) {
+            pill = document.createElement('button');
+            pill.id = 'darkonion-translate-pill';
+            pill.type = 'button';
+            pill.textContent = (targetLang === 'ru' ? 'RU • Оригинал' : 'EN • Original');
+            pill.style.cssText = 'position:fixed;top:14px;right:14px;z-index:2147483640;padding:7px 13px;border-radius:18px;border:0.75px solid rgba(255,255,255,0.28);background:rgba(18,18,22,0.72);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);color:#fff;font:600 12px -apple-system,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,0.35);cursor:pointer;';
+            pill.addEventListener('click', function() {
+              window.__doRestoreOriginal && window.__doRestoreOriginal();
+            });
+            (document.body || document.documentElement).appendChild(pill);
+          }
+
+          window.__doApplyTextBatch = function(batchId, translatedArray) {
+            var nodes = window.__doBatchMap[batchId];
+            if (!nodes || !translatedArray) return;
+            for (var i = 0; i < nodes.length && i < translatedArray.length; i++) {
+              if (translatedArray[i]) nodes[i].nodeValue = translatedArray[i];
+            }
+            delete window.__doBatchMap[batchId];
+          };
+
+          window.__doApplyImageOverlay = function(imgUrl, blocks) {
+            if (!blocks || !blocks.length) return;
+            var imgs = document.querySelectorAll('img');
+            for (var i = 0; i < imgs.length; i++) {
+              var img = imgs[i];
+              var src = img.currentSrc || img.src || '';
+              if (src !== imgUrl) continue;
+              var host = img.parentElement;
+              if (!host) continue;
+              if (window.getComputedStyle(host).position === 'static') host.style.position = 'relative';
+              var old = host.querySelector('.__do-ocr-layer[data-src="' + imgUrl.replace(/"/g, '') + '"]');
+              if (old) old.remove();
+              var rect = img.getBoundingClientRect();
+              if (rect.width < 120 || rect.height < 80) continue;
+              var layer = document.createElement('div');
+              layer.className = '__do-ocr-layer';
+              layer.setAttribute('data-src', imgUrl);
+              layer.style.cssText = 'position:absolute;top:' + img.offsetTop + 'px;left:' + img.offsetLeft + 'px;width:' + img.offsetWidth + 'px;height:' + img.offsetHeight + 'px;pointer-events:none;overflow:hidden;z-index:2147482000;';
+              for (var j = 0; j < blocks.length; j++) {
+                var b = blocks[j];
+                if (!b || !b.t) continue;
+                var box = document.createElement('div');
+                var bw = Math.max(4, b.w * 100);
+                var bh = Math.max(3, b.h * 100);
+                var pxH = Math.max(9, Math.min(20, b.h * img.offsetHeight * 0.68));
+                box.textContent = b.t;
+                box.style.cssText = 'position:absolute;left:' + (b.x * 100) + '%;top:' + (b.y * 100) + '%;width:' + bw + '%;min-height:' + bh + '%;display:flex;align-items:center;justify-content:center;text-align:center;background:rgba(12,12,16,0.84);color:#fff;border:0.5px solid rgba(255,255,255,0.22);border-radius:4px;padding:1px 3px;box-sizing:border-box;font:600 ' + pxH + 'px/1.08 -apple-system,sans-serif;word-break:break-word;';
+                layer.appendChild(box);
+              }
+              host.appendChild(layer);
+            }
+          };
+
+          window.__doRestoreOriginal = function() {
+            window.__doTranslateActive = false;
+            var saved = window.__doOrigTextNodes || [];
+            for (var i = 0; i < saved.length; i++) {
+              try { saved[i].node.nodeValue = saved[i].orig; } catch(e) {}
+            }
+            window.__doOrigTextNodes = [];
+            var layers = document.querySelectorAll('.__do-ocr-layer');
+            for (var j = 0; j < layers.length; j++) layers[j].remove();
+            var p = document.getElementById('darkonion-translate-pill');
+            if (p) p.remove();
+            if (window.__doImgObserver) { window.__doImgObserver.disconnect(); window.__doImgObserver = null; }
+            notify({ pageTranslateState: false });
+          };
+
+          // Collect visible text nodes and send in clean batches
+          var skipTags = { SCRIPT:1, STYLE:1, NOSCRIPT:1, CODE:1, PRE:1, TEXTAREA:1, INPUT:1, SELECT:1 };
+          var walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT, null);
+          var nodes = [], texts = [], n;
+          while ((n = walker.nextNode())) {
+            var parent = n.parentElement;
+            if (!parent || skipTags[parent.tagName] || parent.id === 'darkonion-translate-pill') continue;
+            var val = (n.nodeValue || '').trim();
+            if (val.length < 2 || val.length > 500) continue;
+            window.__doOrigTextNodes.push({ node: n, orig: n.nodeValue });
+            nodes.push(n);
+            texts.push(val);
+            if (texts.length >= 25) {
+              var bid = ++window.__doTextBatchSeq;
+              window.__doBatchMap[bid] = nodes;
+              notify({ translatePageBatch: { id: bid, texts: texts, target: targetLang } });
+              nodes = []; texts = [];
+            }
+            if (window.__doOrigTextNodes.length >= 350) break;
+          }
+          if (texts.length) {
+            var lastId = ++window.__doTextBatchSeq;
+            window.__doBatchMap[lastId] = nodes;
+            notify({ translatePageBatch: { id: lastId, texts: texts, target: targetLang } });
+          }
+
+          // Live Image Translation via IntersectionObserver (translates comic panels & photos automatically as you scroll!)
+          function queueImage(img) {
+            try {
+              var u = img.currentSrc || img.src || '';
+              if (!u || !/^https?:\/\//i.test(u)) return;
+              if (window.__doTranslatedImgs.has(u)) return;
+              var r = img.getBoundingClientRect();
+              if (r.width < 150 || r.height < 110) return;
+              window.__doTranslatedImgs.add(u);
+              notify({ translateImageURL: { url: u, target: targetLang } });
+            } catch(e) {}
+          }
+          var allImgs = document.querySelectorAll('img');
+          if (window.IntersectionObserver) {
+            var io = new IntersectionObserver(function(entries) {
+              for (var k = 0; k < entries.length; k++) {
+                if (entries[k].isIntersecting) {
+                  queueImage(entries[k].target);
+                  io.unobserve(entries[k].target);
+                }
+              }
+            }, { rootMargin: '250px' });
+            window.__doImgObserver = io;
+            for (var m = 0; m < allImgs.length && m < 40; m++) io.observe(allImgs[m]);
+          } else {
+            for (var m = 0; m < allImgs.length && m < 6; m++) queueImage(allImgs[m]);
+          }
+          notify({ pageTranslateState: true });
+          return 'started';
+        })();
+        """#
+    }
+
 
     // Highest-resolution image resolver for long-press -> «Сохранить в галерею» (original quality)
     static let imageContextScriptSource: String = #"""

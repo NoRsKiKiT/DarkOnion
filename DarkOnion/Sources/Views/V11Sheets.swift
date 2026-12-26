@@ -96,47 +96,115 @@ struct PerSiteSettingsSheet: View {
 
     @State private var pref = SitePreference(host: "")
 
+    private var rowBg: Color { ThemePalette.surface(mode: settings.themeMode) }
+
     var body: some View {
         NavigationStack {
             Form {
                 Section(host.isEmpty ? L10n.t("Текущий сайт", "Current Site") : host) {
-                    Toggle(L10n.t("Разрешить JavaScript", "Allow JavaScript"), isOn: $pref.allowJavaScript)
-                    Toggle(L10n.t("Анти-редирект и блок попапов", "Anti-Redirect & Popups"), isOn: $pref.antiRedirectEnabled)
+                    Toggle(L10n.t("Запросить настольную версию", "Request Desktop Website"), isOn: Binding(
+                        get: { pref.desktopMode ?? settings.defaultDesktopMode },
+                        set: { pref.desktopMode = $0 }
+                    )).listRowBackground(rowBg)
+                    Toggle(L10n.t("Автоматический режим чтения", "Use Reader Automatically"), isOn: $pref.autoReaderMode)
+                        .listRowBackground(rowBg)
+                    Toggle(L10n.t("Авто-перевод сайта и фото", "Auto-translate Site & Photos"), isOn: $pref.autoTranslateRU)
+                        .listRowBackground(rowBg)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(L10n.t("Масштаб страницы", "Page Zoom"))
+                            Spacer()
+                            let z = pref.pageZoom ?? settings.defaultPageZoom
+                            Text("\(Int((z * 100).rounded()))%")
+                                .font(.system(size: 13.5, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(settings.accentPalette.color)
+                        }
+                        Slider(
+                            value: Binding(
+                                get: { pref.pageZoom ?? settings.defaultPageZoom },
+                                set: { pref.pageZoom = $0; store.applyPageZoomCommand?($0) }
+                            ),
+                            in: 0.85...1.50,
+                            step: 0.05
+                        )
+                        .tint(settings.accentPalette.color)
+                    }.listRowBackground(rowBg)
                 }
-                Section(L10n.t("Блокировщик рекламы", "Ad Blocker")) {
-                    Picker(L10n.t("Режим для сайта", "Mode for site"), selection: Binding(
+
+                Section(L10n.t("Отображение и комиксы", "Display & Comics")) {
+                    Toggle(L10n.t("Тёмный OLED CSS", "Force Dark OLED CSS"), isOn: Binding(
+                        get: { pref.forceDarkCSS ?? settings.forceDarkWebsites },
+                        set: { pref.forceDarkCSS = $0 }
+                    )).listRowBackground(rowBg)
+                    Toggle(L10n.t("Лента комиксов без отступов", "Seamless Comic Strip"), isOn: Binding(
+                        get: { pref.comicStripMode ?? settings.comicStripMode },
+                        set: { pref.comicStripMode = $0 }
+                    )).listRowBackground(rowBg)
+                    Toggle(L10n.t("Блокировать автовоспроизведение видео", "Block Video Autoplay"), isOn: Binding(
+                        get: { pref.blockAutoplay ?? settings.blockAutoplay },
+                        set: { pref.blockAutoplay = $0 }
+                    )).listRowBackground(rowBg)
+                }
+
+                Section(L10n.t("Блокировщики и приватность", "Blockers & Privacy")) {
+                    Picker(L10n.t("Блокировщик контента", "Content Blocker"), selection: Binding(
                         get: { pref.adBlockOverride ?? settings.adBlockMode },
                         set: { pref.adBlockOverride = $0 }
                     )) {
                         ForEach(AdBlockMode.allCases) { m in Text(m.title).tag(m) }
-                    }
-                }
-                Section(L10n.t("Cookie-баннеры и заглушки", "Cookie Banners")) {
-                    Picker(L10n.t("Режим для сайта", "Mode for site"), selection: Binding(
+                    }.listRowBackground(rowBg)
+                    Picker(L10n.t("Cookie-баннеры", "Cookie Banners"), selection: Binding(
                         get: { pref.cookieModeOverride ?? settings.cookieBannerMode },
                         set: { pref.cookieModeOverride = $0 }
                     )) {
                         ForEach(CookieBannerMode.allCases) { m in Text(m.title).tag(m) }
-                    }
+                    }.listRowBackground(rowBg)
+                    Toggle(L10n.t("Разрешить JavaScript", "Allow JavaScript"), isOn: $pref.allowJavaScript)
+                        .listRowBackground(rowBg)
+                    Toggle(L10n.t("Анти-редирект и попапы", "Anti-Redirect & Popups"), isOn: $pref.antiRedirectEnabled)
+                        .listRowBackground(rowBg)
                 }
-                Section(L10n.t("Отображение", "Display")) {
-                    Toggle(L10n.t("Тёмный OLED CSS", "Force Dark OLED CSS"), isOn: Binding(
-                        get: { pref.forceDarkCSS ?? settings.forceDarkWebsites },
-                        set: { pref.forceDarkCSS = $0 }
-                    ))
-                    Toggle(L10n.t("Версия для ПК", "Desktop Website"), isOn: Binding(
-                        get: { pref.desktopMode ?? false },
-                        set: { pref.desktopMode = $0 }
-                    ))
+
+                Section(L10n.t("Разрешения (как в Safari)", "Permissions (Safari-style)")) {
+                    Picker(L10n.t("Камера", "Camera"), selection: $pref.cameraPermission) {
+                        ForEach(SitePermissionPolicy.allCases) { p in Text(p.title).tag(p) }
+                    }.listRowBackground(rowBg)
+                    Picker(L10n.t("Микрофон", "Microphone"), selection: $pref.microphonePermission) {
+                        ForEach(SitePermissionPolicy.allCases) { p in Text(p.title).tag(p) }
+                    }.listRowBackground(rowBg)
+                    Picker(L10n.t("Геолокация", "Location"), selection: $pref.geolocationPermission) {
+                        ForEach(SitePermissionPolicy.allCases) { p in Text(p.title).tag(p) }
+                    }.listRowBackground(rowBg)
+                    Picker(L10n.t("Внешние приложения", "External Apps"), selection: $pref.externalAppsPolicy) {
+                        ForEach(SitePermissionPolicy.allCases) { p in Text(p.title).tag(p) }
+                    }.listRowBackground(rowBg)
+                    Picker(L10n.t("Загрузки", "Downloads"), selection: $pref.downloadsPolicy) {
+                        ForEach(SitePermissionPolicy.allCases) { p in Text(p.title).tag(p) }
+                    }.listRowBackground(rowBg)
                 }
-                Section {
+
+                Section(L10n.t("Данные сайта", "Website Data")) {
+                    Button {
+                        Haptics.light()
+                        store.clearSiteDataCommand?(host)
+                        store.showToast(L10n.t("Данные сайта очищены", "Site data cleared"), symbol: "sparkles", style: .success)
+                    } label: {
+                        Text(L10n.t("Очистить кэш и cookies этого сайта", "Clear cache & cookies for this site"))
+                            .foregroundStyle(settings.accentPalette.color)
+                    }.listRowBackground(rowBg)
+
                     Button(L10n.t("Сбросить настройки сайта", "Reset site overrides"), role: .destructive) {
+                        let clean = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                            .replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
+                        settings.sitePreferences.removeValue(forKey: clean)
                         settings.sitePreferences.removeValue(forKey: host.lowercased())
                         store.reloadCommand?()
                         dismiss()
-                    }
+                    }.listRowBackground(rowBg)
                 }
             }
+            .listStyle(.insetGrouped)
+            .listSectionSpacing(.compact)
             .scrollContentBackground(.hidden)
             .background(ThemePalette.background(mode: settings.themeMode).ignoresSafeArea())
             .navigationTitle(L10n.t("Настройки сайта", "Site Settings"))
@@ -149,6 +217,8 @@ struct PerSiteSettingsSheet: View {
                     Button(L10n.t("Сохранить", "Save")) {
                         pref.host = host
                         settings.setPreference(pref)
+                        store.applyComicStripCommand?(pref.comicStripMode ?? settings.comicStripMode)
+                        store.applyPageZoomCommand?(pref.pageZoom ?? settings.defaultPageZoom)
                         store.reloadCommand?()
                         dismiss()
                     }
@@ -253,7 +323,7 @@ struct OCRTranslatorSheet: View {
     @State private var isTranslating = false
     @State private var statusNote: String?
     @State private var showTextDrawer = false
-    @State private var translationTrigger = 0
+    @State private var translationTask: Task<Void, Never>?
 
     private var targetLanguageID: String {
         settings.language == .en ? "en" : "ru"
@@ -278,7 +348,6 @@ struct OCRTranslatorSheet: View {
         NavigationStack {
             VStack(spacing: 12) {
                 if let image = store.ocrImage {
-                    // Toggle Translation vs Original right above the image
                     HStack(spacing: 10) {
                         Picker("", selection: $showTranslatedOverlay) {
                             Text(L10n.t("Перевод", "Translated")).tag(true)
@@ -295,10 +364,8 @@ struct OCRTranslatorSheet: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
 
-                    // Interactive photo canvas with translated text positioned directly over detected bounding boxes
                     GeometryReader { geo in
-                        let imgSize = image.size
-                        let fit = Self.aspectFitRect(for: imgSize, in: geo.size)
+                        let fit = Self.aspectFitRect(for: image.size, in: geo.size)
                         ZStack(alignment: .topLeading) {
                             Image(uiImage: image)
                                 .resizable()
@@ -377,22 +444,20 @@ struct OCRTranslatorSheet: View {
                         .foregroundStyle(ThemePalette.primaryText(highContrast: true))
                     }
 
-                    if #available(iOS 17.4, *) {
-                        Button {
-                            if #available(iOS 18.0, *), store.ocrImage != nil, hasBlocks {
-                                showTranslatedOverlay = true
-                                translationTrigger += 1
-                            } else {
-                                showTranslationUI = true
-                            }
-                        } label: {
-                            Label(L10n.t("Перевести", "Translate"), systemImage: "translate")
-                                .font(ThemePalette.uiFont(13.5, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 11)
-                                .background(RoundedRectangle(cornerRadius: 12).fill(Color(hex: "0A84FF")))
+                    Button {
+                        if store.ocrImage != nil && hasBlocks {
+                            showTranslatedOverlay = true
+                            startSafeTranslation(forceFallbackOnError: true)
+                        } else {
+                            showTranslationUI = true
                         }
+                    } label: {
+                        Label(L10n.t("Перевести", "Translate"), systemImage: "translate")
+                            .font(ThemePalette.uiFont(13.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 11)
+                            .background(RoundedRectangle(cornerRadius: 12).fill(settings.accentPalette.color))
                     }
                 }
                 .padding(.horizontal, 16)
@@ -402,32 +467,69 @@ struct OCRTranslatorSheet: View {
             .navigationTitle(L10n.t("Перевод на фото", "Photo Translation"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if #available(iOS 17.4, *), !store.ocrExtractedText.isEmpty {
+                        Button("iOS") { showTranslationUI = true }
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(L10n.t("Готово", "Done")) { dismiss() }
                         .fontWeight(.semibold)
                 }
             }
             .modifier(TranslationPresentationModifier(isPresented: $showTranslationUI, text: store.ocrExtractedText))
-            .modifier(OnPhotoTranslationModifier(
-                blocks: $store.ocrBlocks,
-                isTranslating: $isTranslating,
-                statusNote: $statusNote,
-                trigger: translationTrigger,
-                targetLangID: targetLanguageID,
-                onFallbackNeeded: { showTranslationUI = true }
-            ))
         }
         .preferredColorScheme(ThemePalette.colorScheme)
         .onAppear {
             if store.ocrImage != nil && hasBlocks && !hasAnyTranslation {
-                translationTrigger += 1
+                startSafeTranslation(forceFallbackOnError: false)
+            }
+        }
+        .onDisappear {
+            translationTask?.cancel()
+            translationTask = nil
+        }
+    }
+
+    private func startSafeTranslation(forceFallbackOnError: Bool) {
+        translationTask?.cancel()
+        let snapshot = store.ocrBlocks
+        guard !snapshot.isEmpty else { return }
+        let target = targetLanguageID
+        let useTor = TorManager.shared.phase.isConnected
+        isTranslating = true
+        statusNote = L10n.t("Перевод текста прямо на фото…", "Translating directly on photo…")
+
+        translationTask = Task {
+            let texts = snapshot.map(\.text)
+            let translated = await LiveTranslationService.shared.translateBatch(texts, target: target, useTor: useTor)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                var changed = false
+                var updated = store.ocrBlocks
+                for idx in 0..<min(updated.count, translated.count) {
+                    let result = translated[idx].trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !result.isEmpty && result != updated[idx].text {
+                        updated[idx].translatedText = result
+                        changed = true
+                    }
+                }
+                store.ocrBlocks = updated
+                isTranslating = false
+                if changed {
+                    statusNote = nil
+                } else {
+                    statusNote = L10n.t("Нет сети для онлайн-перевода — нажмите «iOS» сверху", "Offline — tap 'iOS' button above to translate")
+                    if forceFallbackOnError {
+                        showTranslationUI = true
+                    }
+                }
             }
         }
     }
 
     private func ocrOverlayBadge(for block: OCRTextBlock, fit: CGRect) -> some View {
         let b: CGRect = block.boundingBox
-        // Vision origin is bottom-left; SwiftUI origin is top-left
         let boxW: CGFloat = max(24, b.width * fit.width)
         let boxH: CGFloat = max(14, b.height * fit.height)
         let cx: CGFloat = fit.minX + b.midX * fit.width
@@ -480,102 +582,6 @@ private struct TranslationPresentationModifier: ViewModifier {
         #endif
     }
 }
-
-private struct OnPhotoTranslationModifier: ViewModifier {
-    @Binding var blocks: [OCRTextBlock]
-    @Binding var isTranslating: Bool
-    @Binding var statusNote: String?
-    let trigger: Int
-    let targetLangID: String
-    let onFallbackNeeded: () -> Void
-
-    func body(content: Content) -> some View {
-        #if canImport(Translation)
-        if #available(iOS 18.0, *) {
-            content.modifier(OnPhotoTranslationIOS18Host(
-                blocks: $blocks,
-                isTranslating: $isTranslating,
-                statusNote: $statusNote,
-                trigger: trigger,
-                targetLangID: targetLangID,
-                onFallbackNeeded: onFallbackNeeded
-            ))
-        } else {
-            content
-        }
-        #else
-        content
-        #endif
-    }
-}
-
-#if canImport(Translation)
-@available(iOS 18.0, *)
-private struct OnPhotoTranslationIOS18Host: ViewModifier {
-    @Binding var blocks: [OCRTextBlock]
-    @Binding var isTranslating: Bool
-    @Binding var statusNote: String?
-    let trigger: Int
-    let targetLangID: String
-    let onFallbackNeeded: () -> Void
-
-    @State private var configuration: TranslationSession.Configuration?
-
-    func body(content: Content) -> some View {
-        content
-            .onAppear {
-                if trigger > 0 && configuration == nil && !blocks.isEmpty {
-                    configuration = TranslationSession.Configuration(
-                        source: nil,
-                        target: Locale.Language(identifier: targetLangID)
-                    )
-                }
-            }
-            .onChange(of: trigger) { _, newVal in
-                guard newVal > 0, !blocks.isEmpty else { return }
-                if configuration == nil {
-                    configuration = TranslationSession.Configuration(
-                        source: nil,
-                        target: Locale.Language(identifier: targetLangID)
-                    )
-                } else {
-                    configuration?.invalidate()
-                }
-            }
-            .translationTask(configuration) { session in
-                let snapshot = await MainActor.run { blocks }
-                guard !snapshot.isEmpty else { return }
-                await MainActor.run {
-                    isTranslating = true
-                    statusNote = L10n.t("Перевод текста прямо на фото…", "Translating directly on photo…")
-                }
-                do {
-                    let requests = snapshot.enumerated().map { idx, blk in
-                        TranslationSession.Request(sourceText: blk.text, clientIdentifier: String(idx))
-                    }
-                    let responses = try await session.translations(from: requests)
-                    await MainActor.run {
-                        var updated = blocks
-                        for resp in responses {
-                            if let idStr = resp.clientIdentifier, let idx = Int(idStr), idx >= 0, idx < updated.count {
-                                updated[idx].translatedText = resp.targetText
-                            }
-                        }
-                        blocks = updated
-                        isTranslating = false
-                        statusNote = nil
-                    }
-                } catch {
-                    await MainActor.run {
-                        isTranslating = false
-                        statusNote = L10n.t("Системный перевод недоступен — нажмите «Перевести»", "Inline translation unavailable — tap Translate")
-                        if trigger > 1 { onFallbackNeeded() }
-                    }
-                }
-            }
-    }
-}
-#endif
 
 // MARK: - Floating Advanced Video HUD (±10s, 0.5x-3x Speed, PiP, Max Brightness, Screen Lock)
 

@@ -320,7 +320,12 @@ final class TorManager: ObservableObject {
         options.setObject("0", forKey: "DNSPort" as NSString)
         options.setObject("1", forKey: "UseEntryGuards" as NSString)
         options.setObject("3", forKey: "NumEntryGuards" as NSString)
-        options.setObject("60", forKey: "CircuitBuildTimeout" as NSString)
+        options.setObject("1", forKey: "LearnCircuitBuildTimeout" as NSString)
+        options.setObject("25", forKey: "CircuitBuildTimeout" as NSString)
+        options.setObject("30", forKey: "KeepalivePeriod" as NSString)
+        options.setObject("60", forKey: "SocksTimeout" as NSString)
+        options.setObject("0", forKey: "ConnectionPadding" as NSString)
+        options.setObject("600", forKey: "MaxCircuitDirtiness" as NSString)
 
         let exitCC = settings.exitCountryCode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if exitCC.count == 2 {
@@ -478,7 +483,7 @@ final class TorManager: ObservableObject {
                 let ra = rank(a), rb = rank(b)
                 return ra != rb ? ra < rb : (a.latencyMs ?? 9999) < (b.latencyMs ?? 9999)
             }
-            let capped = Array(prioritized.prefix(64))
+            let capped = Array(prioritized.prefix(16))
             attemptedBridges = capped
             if !capped.isEmpty {
                 let pt = ensurePTController(stateDir: ptDir.path)

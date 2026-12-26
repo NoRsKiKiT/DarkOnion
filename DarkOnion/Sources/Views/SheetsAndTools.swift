@@ -36,17 +36,15 @@ struct AddressEditorOverlay: View {
                 HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(secondary)
-                    TextField(L10n.t("Поиск, Google или .onion", "Search, Google or .onion"), text: $store.addressInput)
-                        .foregroundStyle(primary)
-                        .font(ThemePalette.uiFont(16))
-                        .keyboardType(.webSearch)
-                        .submitLabel(.go)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .focused($fieldFocused)
-                        .onSubmit {
-                            store.openInput(store.addressInput)
-                        }
+                    SelectableAddressTextField(
+                        text: $store.addressInput,
+                        placeholder: L10n.t("Поиск, Google или .onion", "Search, Google or .onion"),
+                        textColor: isLight ? .black : .white,
+                        placeholderColor: isLight ? UIColor.darkGray : UIColor.lightGray,
+                        font: UIFont.systemFont(ofSize: settings.scaledUIFontSize(16)),
+                        onSubmit: { store.openInput(store.addressInput) }
+                    )
+                    .frame(height: 24)
                     if !store.addressInput.isEmpty {
                         Button { store.addressInput = "" } label: {
                             Image(systemName: "xmark.circle.fill")
@@ -165,11 +163,6 @@ struct AddressEditorOverlay: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 18)
-        }
-        .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                fieldFocused = true
-            }
         }
     }
 
@@ -785,6 +778,86 @@ struct ToastBanner: View {
         .padding(.vertical, 10)
         .background {
             LiquidGlassBackground(shape: Capsule(), tintOpacity: 0.78, interactive: false)
+        }
+    }
+}
+
+struct SelectableAddressTextField: UIViewRepresentable {
+    @Binding var text: String
+    let placeholder: String
+    let textColor: UIColor
+    let placeholderColor: UIColor
+    let font: UIFont
+    let onSubmit: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UITextField {
+        let tf = UITextField()
+        tf.delegate = context.coordinator
+        tf.keyboardType = .webSearch
+        tf.returnKeyType = .go
+        tf.autocorrectionType = .no
+        tf.autocapitalizationType = .none
+        tf.spellCheckingType = .no
+        tf.font = font
+        tf.textColor = textColor
+        tf.tintColor = textColor
+        tf.attributedPlaceholder = NSAttributedString(
+            string: placeholder,
+            attributes: [.foregroundColor: placeholderColor]
+        )
+        tf.text = text
+        tf.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        tf.addTarget(context.coordinator, action: #selector(Coordinator.textChanged(_:)), for: .editingChanged)
+        return tf
+    }
+
+    func updateUIView(_ tf: UITextField, context: Context) {
+        context.coordinator.parent = self
+        if tf.text != text {
+            tf.text = text
+        }
+        tf.textColor = textColor
+        tf.font = font
+        tf.attributedPlaceholder = NSAttributedString(
+            string: placeholder,
+            attributes: [.foregroundColor: placeholderColor]
+        )
+        if !context.coordinator.didAutoFocus {
+            context.coordinator.didAutoFocus = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak tf] in
+                guard let tf else { return }
+                tf.becomeFirstResponder()
+                if let t = tf.text, !t.isEmpty {
+                    tf.selectAll(nil)
+                }
+            }
+        }
+    }
+
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        var parent: SelectableAddressTextField
+        var didAutoFocus = false
+
+        init(_ parent: SelectableAddressTextField) { self.parent = parent }
+
+        @objc func textChanged(_ sender: UITextField) {
+            parent.text = sender.text ?? ""
+        }
+
+        func textFieldDidBeginEditing(_ textField: UITextField) {
+            if let t = textField.text, !t.isEmpty {
+                DispatchQueue.main.async {
+                    textField.selectedTextRange = textField.textRange(from: textField.beginningOfDocument, to: textField.endOfDocument)
+                }
+            }
+        }
+
+        func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+            textField.resignFirstResponder()
+            parent.onSubmit()
+            return true
         }
     }
 }

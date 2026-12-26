@@ -92,7 +92,6 @@ struct OnboardingView: View {
                 }
                 .frame(maxWidth: contentMaxW, maxHeight: .infinity)
                 .clipped()
-                .animation(.easeInOut(duration: 0.28), value: settings.language)
 
                 // Bottom Navigation Action Bar
                 HStack(spacing: 12) {
@@ -108,7 +107,7 @@ struct OnboardingView: View {
                                 .background(LiquidGlassBackground(shape: Circle(), tintOpacity: settings.glassOpacity, interactive: true))
                         }
                         .buttonStyle(LiquidPressStyle())
-                        .transition(.scale(scale: 0.8).combined(with: .opacity))
+                        .transition(.scale(scale: 0.85).combined(with: .opacity))
                     }
 
                     Button {
@@ -124,7 +123,6 @@ struct OnboardingView: View {
                                  ? L10n.t("Далее", "Continue")
                                  : L10n.t("Начать пользоваться", "Start Browsing"))
                                 .font(ThemePalette.uiFont(isShort ? 15 : 16, weight: .bold))
-                                .contentTransition(.opacity)
                             Image(systemName: step < totalSteps - 1 ? "arrow.right" : "checkmark")
                                 .font(.system(size: 14, weight: .bold))
                         }
@@ -146,7 +144,7 @@ struct OnboardingView: View {
         .preferredColorScheme(ThemePalette.colorScheme)
         .onAppear {
             tor.refreshVPNStatus()
-            withAnimation(.easeInOut(duration: 2.4).repeatForever(autoreverses: true)) {
+            withAnimation(.easeInOut(duration: 2.6).repeatForever(autoreverses: true)) {
                 heroPulse = true
             }
         }
@@ -155,7 +153,7 @@ struct OnboardingView: View {
     private func go(to target: Int) {
         let clamped = max(0, min(totalSteps - 1, target))
         movingForward = clamped >= step
-        withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+        withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.36)) {
             step = clamped
         }
     }
@@ -191,38 +189,39 @@ struct OnboardingView: View {
                 .padding(.horizontal, 6)
             }
 
-            // Smooth Sliding Language Switcher
+            // Smooth Fixed-Height Sliding Language Switcher
             HStack(spacing: 4) {
                 ForEach(AppLanguage.allCases) { lang in
                     let isSelected = settings.language == lang
                     Button {
                         guard settings.language != lang else { return }
                         Haptics.selection()
-                        withAnimation(.spring(response: 0.44, dampingFraction: 0.86)) {
+                        withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.30)) {
                             settings.language = lang
                         }
                     } label: {
-                        ZStack {
-                            if isSelected {
-                                Capsule()
-                                    .fill(isLight ? Color.white : Color.white.opacity(0.20))
-                                    .shadow(color: Color.black.opacity(isLight ? 0.10 : 0.25), radius: 5, y: 2)
-                                    .matchedGeometryEffect(id: "langPill", in: langNamespace)
+                        Text(lang.title)
+                            .font(ThemePalette.uiFont(13.5, weight: isSelected ? .semibold : .medium))
+                            .foregroundStyle(isSelected ? primary : secondary)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: isShort ? 34 : 38)
+                            .background {
+                                if isSelected {
+                                    Capsule()
+                                        .fill(isLight ? Color.white : Color.white.opacity(0.22))
+                                        .shadow(color: Color.black.opacity(isLight ? 0.10 : 0.25), radius: 4, y: 1.5)
+                                        .matchedGeometryEffect(id: "langPill", in: langNamespace)
+                                }
                             }
-                            Text(lang.title)
-                                .font(ThemePalette.uiFont(13.5, weight: isSelected ? .semibold : .medium))
-                                .foregroundStyle(isSelected ? primary : secondary)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, isShort ? 7 : 9)
-                        }
-                        .contentShape(Capsule())
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                 }
             }
             .padding(4)
-            .background(Capsule().fill(isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.09)))
-            .padding(.horizontal, 18)
+            .frame(height: isShort ? 42 : 46)
+            .background(Capsule().fill(isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.10)))
+            .padding(.horizontal, 28)
 
             // 4 Concise Pillars
             VStack(spacing: isShort ? 7 : 10) {

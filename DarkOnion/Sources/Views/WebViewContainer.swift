@@ -98,6 +98,10 @@ struct WebViewContainer: UIViewRepresentable {
         let effectiveAdBlock = pref.adBlockOverride ?? settings.adBlockMode
         let effectiveCookie = pref.cookieModeOverride ?? settings.cookieBannerMode
         let darkOn = pref.forceDarkCSS ?? settings.forceDarkWebsites
+        let effectiveAutoplayBlock = pref.blockAutoplay ?? settings.blockAutoplay
+        let effectiveComicStrip = pref.comicStripMode ?? settings.comicStripMode
+        let effectiveZoom = pref.pageZoom ?? settings.defaultPageZoom
+        config.mediaTypesRequiringUserActionForPlayback = effectiveAutoplayBlock ? .all : []
 
         let pagePrefs = WKWebpagePreferences()
         pagePrefs.allowsContentJavaScript = allowJS
@@ -124,7 +128,7 @@ struct WebViewContainer: UIViewRepresentable {
         if darkOn {
             ucc.addUserScript(WKUserScript(source: ContentBlockerService.forceDarkOLEDUserScriptSource(dimmer: settings.comicBrightnessDimmer), injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         }
-        if settings.comicStripMode {
+        if effectiveComicStrip {
             ucc.addUserScript(WKUserScript(source: ContentBlockerService.comicStripScriptSource, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         }
         if effectiveAdBlock != .off {
@@ -150,7 +154,7 @@ struct WebViewContainer: UIViewRepresentable {
         webView.uiDelegate = coordinator
         webView.allowsBackForwardNavigationGestures = settings.edgeSwipeNavigation
         webView.allowsLinkPreview = settings.linkPreviewsEnabled
-        webView.pageZoom = CGFloat(max(0.85, min(1.25, settings.defaultPageZoom)))
+        webView.pageZoom = CGFloat(max(0.85, min(1.50, effectiveZoom)))
         webView.isOpaque = false
         let bg = ThemePalette.isLight ? UIColor(red: 0.96, green: 0.96, blue: 0.97, alpha: 1) : (settings.pureOLEDBlack ? .black : UIColor(red: 0.07, green: 0.07, blue: 0.09, alpha: 1))
         webView.backgroundColor = bg
@@ -284,7 +288,7 @@ struct WebViewContainer: UIViewRepresentable {
                 }
             }
             store.applyPageZoomCommand = { [weak webView] zoom in
-                webView?.pageZoom = CGFloat(max(0.85, min(1.25, zoom)))
+                webView?.pageZoom = CGFloat(max(0.85, min(1.50, zoom)))
             }
             store.listAllVideosCommand = { [weak webView] in
                 webView?.evaluateJavaScript("window.__darkOnionListAllVideos && window.__darkOnionListAllVideos();", completionHandler: nil)
@@ -294,9 +298,33 @@ struct WebViewContainer: UIViewRepresentable {
                 let types: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeOfflineWebApplicationCache]
                 webView.configuration.websiteDataStore.removeData(ofTypes: types, modifiedSince: .distantPast) {}
             }
+            store.clearSiteDataCommand = { [weak webView] rawHost in
+                guard let webView else { return }
+                let targetHost = rawHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    .replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
+                guard !targetHost.isEmpty else { return }
+                let ds = webView.configuration.websiteDataStore
+                let types = WKWebsiteDataStore.allWebsiteDataTypes()
+                ds.fetchDataRecords(ofTypes: types) { records in
+                    let matched = records.filter { r in
+                        let name = r.displayName.lowercased()
+                        return name == targetHost || name.hasSuffix("." + targetHost) || targetHost.hasSuffix("." + name)
+                    }
+                    if !matched.isEmpty {
+                        ds.removeData(ofTypes: types, for: matched) {}
+                    }
+                }
+            }
             store.videoSeekCommand = { [weak webView] delta in webView?.evaluateJavaScript("window.__darkOnionSeek && window.__darkOnionSeek(\(delta));", completionHandler: nil) }
             store.videoSpeedCommand = { [weak webView] rate in webView?.evaluateJavaScript("window.__darkOnionSetSpeed && window.__darkOnionSetSpeed(\(rate));", completionHandler: nil) }
             store.videoPiPCommand = { [weak webView] in webView?.evaluateJavaScript("window.__darkOnionTogglePiP && window.__darkOnionTogglePiP();", completionHandler: nil) }
+            store.autoEnterPiPIfPlayingCommand = { [weak webView] in
+                webView?.evaluateJavaScript("window.__darkOnionEnterPiPIfPlaying && window.__darkOnionEnterPiPIfPlaying();", completionHandler: nil)
+            }
+            store.translatePageCommand = { [weak webView] lang in
+                guard let webView else { return }
+                webView.evaluateJavaScript(ContentBlockerService.livePageTranslateScriptSource(target: lang), completionHandler: nil)
+            }
             store.fillLoginCommand = { [weak webView] user, pass in
                 guard let webView,
                       let data = try? JSONSerialization.data(withJSONObject: [user, pass], options: []),
@@ -618,6 +646,89 @@ struct WebViewContainer: UIViewRepresentable {
                         }
                     }
                 }
+                if let state = dict["pageTranslateState"] as? Bool {
+                    self.parent.store.isPageTranslated = state
+                }
+                if let batch = dict["translatePageBatch"] as? [String: Any],
+                   let batchId = batch["id"] as? Int,
+                   let texts = batch["texts"] as? [String],
+                   let target = batch["target"] as? String,
+                   let wv = message.webView {
+                    let useTor = self.parent.tor.phase.isConnected
+                    Task {
+                        let translated = await LiveTranslationService.shared.translateBatch(texts, target: target, useTor: useTor)
+                        guard let jsonData = try? JSONSerialization.data(withJSONObject: translated, options: []),
+                              let jsonStr = String(data: jsonData, encoding: .utf8) else { return }
+                        await MainActor.run {
+                            wv.evaluateJavaScript("window.__doApplyTextBatch && window.__doApplyTextBatch(\(batchId), \(jsonStr));", completionHandler: nil)
+                        }
+                    }
+                }
+                if let imgReq = dict["translateImageURL"] as? [String: Any],
+                   let urlStr = imgReq["url"] as? String,
+                   let imgURL = URL(string: urlStr),
+                   let target = imgReq["target"] as? String,
+                   let wv = message.webView {
+                    self.fetchRequestHeaders(for: imgURL, from: wv) { [weak self, weak wv] cookie, referer, ua in
+                        guard let self, let wv else { return }
+                        let useTor = self.parent.tor.phase.isConnected
+                        Task {
+                            guard let data = await ImageOCRService.downloadImageData(from: imgURL, usingTor: useTor, referer: referer, cookieHeader: cookie, userAgent: ua),
+                                  let image = UIImage(data: data) else { return }
+                            let blocks = await ImageOCRService.recognizeBlocks(from: image)
+                            guard !blocks.isEmpty else { return }
+                            let translated = await LiveTranslationService.shared.translateBatch(blocks.map(\.text), target: target, useTor: useTor)
+                            var payload: [[String: Any]] = []
+                            for i in 0..<min(blocks.count, translated.count) {
+                                let t = translated[i].trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard !t.isEmpty else { continue }
+                                let bb = blocks[i].boundingBox
+                                // Convert Vision bottom-left coords to DOM top-left normalized coords
+                                payload.append([
+                                    "x": Double(bb.minX),
+                                    "y": Double(1.0 - bb.maxY),
+                                    "w": Double(bb.width),
+                                    "h": Double(bb.height),
+                                    "t": t
+                                ])
+                            }
+                            guard !payload.isEmpty,
+                                  let urlData = try? JSONSerialization.data(withJSONObject: [urlStr], options: []),
+                                  let urlJson = String(data: urlData, encoding: .utf8),
+                                  let pData = try? JSONSerialization.data(withJSONObject: payload, options: []),
+                                  let pJson = String(data: pData, encoding: .utf8) else { return }
+                            await MainActor.run {
+                                wv.evaluateJavaScript("window.__doApplyImageOverlay && window.__doApplyImageOverlay(\(urlJson)[0], \(pJson));", completionHandler: nil)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+            let pref = parent.settings.preference(for: origin.host)
+            let policy: SitePermissionPolicy
+            switch type {
+            case .camera:
+                policy = pref.cameraPermission
+            case .microphone:
+                policy = pref.microphonePermission
+            case .cameraAndMicrophone:
+                if pref.cameraPermission == .deny || pref.microphonePermission == .deny {
+                    policy = .deny
+                } else if pref.cameraPermission == .allow && pref.microphonePermission == .allow {
+                    policy = .allow
+                } else {
+                    policy = .ask
+                }
+            @unknown default:
+                policy = .ask
+            }
+            switch policy {
+            case .allow: decisionHandler(.grant)
+            case .deny: decisionHandler(.deny)
+            case .ask: decisionHandler(.prompt)
             }
         }
 
@@ -656,19 +767,36 @@ struct WebViewContainer: UIViewRepresentable {
                 decisionHandler(.allow)
                 return
             }
-            if parent.settings.confirmExternalApps {
-                Task { @MainActor in self.parent.store.pendingExternalURL = url }
-            } else {
+            let pref = parent.settings.preference(for: webView.url?.host)
+            switch pref.externalAppsPolicy {
+            case .deny:
+                decisionHandler(.cancel)
+            case .allow:
                 UIApplication.shared.open(url)
+                decisionHandler(.cancel)
+            case .ask:
+                if parent.settings.confirmExternalApps {
+                    Task { @MainActor in self.parent.store.pendingExternalURL = url }
+                } else {
+                    UIApplication.shared.open(url)
+                }
+                decisionHandler(.cancel)
             }
-            decisionHandler(.cancel)
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+            let pref = parent.settings.preference(for: webView.url?.host)
             if let http = navigationResponse.response as? HTTPURLResponse,
                let disp = http.value(forHTTPHeaderField: "Content-Disposition")?.lowercased(),
-               disp.contains("attachment") { decisionHandler(.download); return }
-            decisionHandler(navigationResponse.canShowMIMEType ? .allow : .download)
+               disp.contains("attachment") {
+                decisionHandler(pref.downloadsPolicy == .deny ? .cancel : .download)
+                return
+            }
+            if navigationResponse.canShowMIMEType {
+                decisionHandler(.allow)
+            } else {
+                decisionHandler(pref.downloadsPolicy == .deny ? .cancel : .download)
+            }
         }
 
         func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { download.delegate = self }
@@ -676,11 +804,29 @@ struct WebViewContainer: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             Task { @MainActor in
+                self.parent.store.isPageTranslated = false
                 if let tabID = self.currentTabID {
                     self.parent.store.updateTabMeta(tabID: tabID, url: webView.url, title: webView.title)
                 }
-                let darkOn = self.parent.settings.preference(for: webView.url?.host).forceDarkCSS ?? self.parent.settings.forceDarkWebsites
+                let pref = self.parent.settings.preference(for: webView.url?.host)
+                let darkOn = pref.forceDarkCSS ?? self.parent.settings.forceDarkWebsites
                 if darkOn { self.applyDarkCSS(on: webView, enabled: true) }
+                if pref.comicStripMode ?? self.parent.settings.comicStripMode {
+                    webView.evaluateJavaScript(ContentBlockerService.comicStripScriptSource, completionHandler: nil)
+                }
+                if pref.autoTranslateRU {
+                    let lang = self.parent.settings.language == .en ? "en" : "ru"
+                    webView.evaluateJavaScript(ContentBlockerService.livePageTranslateScriptSource(target: lang), completionHandler: nil)
+                } else if pref.autoReaderMode {
+                    self.parent.store.extractReaderCommand? { title, blocks in
+                        Task { @MainActor in
+                            guard blocks.count >= 2 else { return }
+                            self.parent.store.readerTitle = title
+                            self.parent.store.readerBlocks = blocks
+                            self.parent.store.showReaderMode = true
+                        }
+                    }
+                }
                 // Restore comic scroll position softly
                 if let saved = self.parent.store.activeTab?.scrollProgress, saved > 0.02 {
                     let js = "setTimeout(function(){ window.scrollTo(0, document.body.scrollHeight * \(saved)); }, 250);"

@@ -436,6 +436,11 @@ struct SettingsView: View {
                     let summaryParts: [String] = [
                         pref?.allowJavaScript == false ? "JS выкл" : nil,
                         pref?.desktopMode == true ? "ПК-версия" : nil,
+                        pref?.pageZoom.map { "Масштаб \(Int(($0 * 100).rounded()))%" },
+                        pref?.autoTranslateRU == true ? "Авто-перевод" : nil,
+                        pref?.autoReaderMode == true ? "Чтение" : nil,
+                        pref?.comicStripMode == true ? "Комиксы" : nil,
+                        pref?.blockAutoplay == true ? "Без автовоспроизв." : nil,
                         pref?.adBlockOverride.map { "AdBlock: \($0.title)" },
                         pref?.cookieModeOverride.map { "Cookies: \($0.title)" },
                         pref?.antiRedirectEnabled == false ? "Редирект вкл" : nil,

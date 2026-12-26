@@ -14,7 +14,8 @@ final class BridgeStore: ObservableObject {
     @Published var lastSourceName: String = "Встроенная база РФ"
     @Published var lastStatusMessage: String?
 
-    private let storageKey = "DarkOnion.Bridges.v1"
+    private let legacyStorageKey = "DarkOnion.Bridges.v1"
+    private let storageKey = "DarkOnion.Bridges.v2"
     private let updatedAtKey = "DarkOnion.Bridges.UpdatedAt"
     private let sourceNameKey = "DarkOnion.Bridges.SourceName"
     private var failedBridgeIDs: Set<UUID> = []
@@ -31,7 +32,18 @@ final class BridgeStore: ObservableObject {
 
     private init() {
         load()
-        if bridges.isEmpty { seedFromBundle() }
+        if bridges.isEmpty {
+            seedFromBundle()
+            // Preserve any user-added custom bridges from v1
+            if let old = SecureCryptoBox.loadEncrypted([TorBridge].self, forKey: legacyStorageKey) {
+                let existing = Set(bridges.map(\.rawLine))
+                let customs = old.filter { $0.isCustom && !existing.contains($0.rawLine) }
+                if !customs.isEmpty {
+                    bridges.insert(contentsOf: customs, at: 0)
+                    save()
+                }
+            }
+        }
     }
 
     private func load() {
@@ -54,18 +66,19 @@ final class BridgeStore: ObservableObject {
         let parsed = Self.parseBridgeLines(content, isCustom: false)
         guard !parsed.isEmpty else { return }
         bridges = parsed
+        // Pre-select the top fastest TCP-verified bridges (too many bridges slows down Tor bootstrap)
         var obfsCount = 0
         var wtCount = 0
         for idx in bridges.indices {
-            if bridges[idx].transport == .obfs4 && obfsCount < 18 {
+            if bridges[idx].transport == .obfs4 && obfsCount < 8 {
                 bridges[idx].isSelected = true
                 obfsCount += 1
-            } else if bridges[idx].transport == .webtunnel && wtCount < 4 {
+            } else if bridges[idx].transport == .webtunnel && wtCount < 2 {
                 bridges[idx].isSelected = true
                 wtCount += 1
             }
         }
-        lastSourceName = "Встроенная база РФ"
+        lastSourceName = "Проверенная база РФ (v2)"
         save()
     }
 

@@ -89,6 +89,9 @@ final class BrowserStore: ObservableObject {
     var videoSeekCommand: ((Double) -> Void)?
     var videoSpeedCommand: ((Double) -> Void)?
     var videoPiPCommand: (() -> Void)?
+    var autoEnterPiPIfPlayingCommand: (() -> Void)?
+    var translatePageCommand: ((String) -> Void)?
+    var clearSiteDataCommand: ((String) -> Void)?
     var toggleDarkCSSCommand: ((Bool) -> Void)?
     var applyComicStripCommand: ((Bool) -> Void)?
     var applyPageZoomCommand: ((Double) -> Void)?
@@ -97,6 +100,7 @@ final class BrowserStore: ObservableObject {
     var pickActiveVideoCommand: (() -> Void)?
     var listAllVideosCommand: (() -> Void)?
     var clearCacheCommand: (() -> Void)?
+    @Published var isPageTranslated: Bool = false
     var fillLoginCommand: ((String, String) -> Void)?
 
     // Isolated persistent datastore ID for Vault (`porno`) so comics keep login/chapter while isolated from regular tabs

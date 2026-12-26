@@ -176,15 +176,16 @@ struct TabsOverviewView: View {
         }
     }
 
-    // MARK: - Safari Tab Groups Switcher (Larger, Smooth Sliding Capsule)
+    // MARK: - Safari Tab Groups Switcher (Compact, Slightly Larger, Smooth Sliding Capsule)
 
     private var groupSwitcherBar: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 4) {
             scopePill(.regular, label: L10n.t("Обычные", "Tabs"), symbol: "square.on.square")
             scopePill(.incognito, label: L10n.t("Инкогнито", "Private"), symbol: "eyeglasses")
             scopePill(.vault, label: settings.effectiveVaultName, symbol: vaultAuth.isUnlocked ? "lock.open.fill" : "lock.fill")
         }
-        .padding(5)
+        .padding(3.5)
+        .frame(height: 45)
         .background(
             Capsule()
                 .fill(surface)
@@ -197,23 +198,23 @@ struct TabsOverviewView: View {
         return Button {
             switchScope(to: scope)
         } label: {
-            ZStack {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 12.5, weight: .semibold))
+                Text(label)
+                    .font(ThemePalette.uiFont(12.8, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.80)
+            }
+            .foregroundStyle(active ? (isLight ? .white : .black) : primary.opacity(0.82))
+            .frame(maxWidth: .infinity)
+            .frame(height: 38)
+            .background {
                 if active {
                     Capsule()
                         .fill(isLight ? Color.black : Color.white)
                         .matchedGeometryEffect(id: "scopeActivePill", in: scopeNamespace)
                 }
-                HStack(spacing: 6) {
-                    Image(systemName: symbol)
-                        .font(.system(size: 13.5, weight: .semibold))
-                    Text(label)
-                        .font(ThemePalette.uiFont(13.5, weight: .semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
-                }
-                .foregroundStyle(active ? (isLight ? .white : .black) : primary.opacity(0.80))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 11.5)
             }
             .contentShape(Capsule())
         }
@@ -227,7 +228,7 @@ struct TabsOverviewView: View {
         if selectedScope == .vault && target != .vault {
             vaultAuth.lock()
         }
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+        withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.28)) {
             selectedScope = target
             vaultSearch = ""
             showSearchField = false

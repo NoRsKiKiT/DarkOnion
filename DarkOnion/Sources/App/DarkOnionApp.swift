@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import AVFoundation
 
 // Shake-to-Panic notification bridge
 extension Notification.Name {
@@ -23,6 +24,15 @@ struct DarkOnionApp: App {
     @StateObject private var browser = BrowserStore.shared
     @StateObject private var vaultAuth = VaultAuthManager.shared
     @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [.allowAirPlay])
+            try AVAudioSession.sharedInstance().setActive(true)
+        } catch {
+            // Audio session best-effort for background Picture-in-Picture
+        }
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -62,13 +72,16 @@ struct DarkOnionApp: App {
                     isActive: newPhase == .active,
                     isBackground: newPhase == .background
                 )
-                if newPhase == .active {
+                if newPhase == .inactive {
+                    browser.autoEnterPiPIfPlayingCommand?()
+                } else if newPhase == .active {
                     tor.refreshVPNStatus()
                     Task { @MainActor in
                         try? await Task.sleep(nanoseconds: 700_000_000)
                         tor.refreshVPNStatus()
                     }
                 } else if newPhase == .background {
+                    browser.autoEnterPiPIfPlayingCommand?()
                     browser.flushPendingSaves()
                     PasswordManagerService.shared.lock()
                 }

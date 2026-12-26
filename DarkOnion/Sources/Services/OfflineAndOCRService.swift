@@ -207,26 +207,38 @@ struct OCRTextBlock: Identifiable, Equatable {
 
 enum ImageOCRService {
     static func recognizeBlocks(from image: UIImage) async -> [OCRTextBlock] {
-        guard let cgImage = normalizedCGImage(image, maxDimension: 1800) else { return [] }
+        guard let cgImage = normalizedCGImage(image, maxDimension: 1500),
+              cgImage.width > 8, cgImage.height > 8 else { return [] }
         return await withCheckedContinuation { continuation in
+            let lock = NSLock()
+            var didResume = false
+            func finish(_ value: [OCRTextBlock]) {
+                lock.lock()
+                let should = !didResume
+                didResume = true
+                lock.unlock()
+                if should { continuation.resume(returning: value) }
+            }
             DispatchQueue.global(qos: .userInitiated).async {
-                let request = VNRecognizeTextRequest { req, _ in
-                    let observations = (req.results as? [VNRecognizedTextObservation]) ?? []
-                    let blocks = observations.compactMap { obs -> OCRTextBlock? in
-                        guard let text = obs.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines),
-                              !text.isEmpty else { return nil }
-                        return OCRTextBlock(text: text, boundingBox: obs.boundingBox)
+                autoreleasepool {
+                    let request = VNRecognizeTextRequest { req, _ in
+                        let observations = (req.results as? [VNRecognizedTextObservation]) ?? []
+                        let blocks = observations.compactMap { obs -> OCRTextBlock? in
+                            guard let text = obs.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines),
+                                  !text.isEmpty else { return nil }
+                            return OCRTextBlock(text: text, boundingBox: obs.boundingBox)
+                        }
+                        finish(blocks)
                     }
-                    continuation.resume(returning: blocks)
-                }
-                request.recognitionLevel = .accurate
-                request.usesLanguageCorrection = true
-                request.recognitionLanguages = ["en-US", "ja-JP", "ru-RU", "zh-Hans", "ko-KR"]
-                let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-                do {
-                    try handler.perform([request])
-                } catch {
-                    continuation.resume(returning: [])
+                    request.recognitionLevel = .accurate
+                    request.usesLanguageCorrection = true
+                    request.recognitionLanguages = ["en-US", "ja-JP", "ru-RU", "zh-Hans", "ko-KR"]
+                    let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+                    do {
+                        try handler.perform([request])
+                    } catch {
+                        finish([])
+                    }
                 }
             }
         }

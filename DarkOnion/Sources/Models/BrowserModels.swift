@@ -349,6 +349,21 @@ enum CookieBannerMode: String, CaseIterable, Codable, Identifiable {
     }
 }
 
+enum SitePermissionPolicy: String, Codable, CaseIterable, Identifiable {
+    case ask = "ask"
+    case allow = "allow"
+    case deny = "deny"
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .ask: return "Спрашивать"
+        case .allow: return "Разрешить"
+        case .deny: return "Запретить"
+        }
+    }
+}
+
 struct SitePreference: Codable, Hashable {
     var host: String
     var allowJavaScript: Bool = true
@@ -357,6 +372,75 @@ struct SitePreference: Codable, Hashable {
     var forceDarkCSS: Bool? = nil
     var desktopMode: Bool? = nil
     var antiRedirectEnabled: Bool = true
+    var pageZoom: Double? = nil
+    var autoReaderMode: Bool = false
+    var comicStripMode: Bool? = nil
+    var autoTranslateRU: Bool = false
+    var blockAutoplay: Bool? = nil
+    var cameraPermission: SitePermissionPolicy = .ask
+    var microphonePermission: SitePermissionPolicy = .ask
+    var geolocationPermission: SitePermissionPolicy = .deny
+    var externalAppsPolicy: SitePermissionPolicy = .ask
+    var downloadsPolicy: SitePermissionPolicy = .ask
+
+    init(
+        host: String,
+        allowJavaScript: Bool = true,
+        adBlockOverride: AdBlockMode? = nil,
+        cookieModeOverride: CookieBannerMode? = nil,
+        forceDarkCSS: Bool? = nil,
+        desktopMode: Bool? = nil,
+        antiRedirectEnabled: Bool = true,
+        pageZoom: Double? = nil,
+        autoReaderMode: Bool = false,
+        comicStripMode: Bool? = nil,
+        autoTranslateRU: Bool = false,
+        blockAutoplay: Bool? = nil,
+        cameraPermission: SitePermissionPolicy = .ask,
+        microphonePermission: SitePermissionPolicy = .ask,
+        geolocationPermission: SitePermissionPolicy = .deny,
+        externalAppsPolicy: SitePermissionPolicy = .ask,
+        downloadsPolicy: SitePermissionPolicy = .ask
+    ) {
+        self.host = host
+        self.allowJavaScript = allowJavaScript
+        self.adBlockOverride = adBlockOverride
+        self.cookieModeOverride = cookieModeOverride
+        self.forceDarkCSS = forceDarkCSS
+        self.desktopMode = desktopMode
+        self.antiRedirectEnabled = antiRedirectEnabled
+        self.pageZoom = pageZoom
+        self.autoReaderMode = autoReaderMode
+        self.comicStripMode = comicStripMode
+        self.autoTranslateRU = autoTranslateRU
+        self.blockAutoplay = blockAutoplay
+        self.cameraPermission = cameraPermission
+        self.microphonePermission = microphonePermission
+        self.geolocationPermission = geolocationPermission
+        self.externalAppsPolicy = externalAppsPolicy
+        self.downloadsPolicy = downloadsPolicy
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        host = try c.decode(String.self, forKey: .host)
+        allowJavaScript = try c.decodeIfPresent(Bool.self, forKey: .allowJavaScript) ?? true
+        adBlockOverride = try c.decodeIfPresent(AdBlockMode.self, forKey: .adBlockOverride)
+        cookieModeOverride = try c.decodeIfPresent(CookieBannerMode.self, forKey: .cookieModeOverride)
+        forceDarkCSS = try c.decodeIfPresent(Bool.self, forKey: .forceDarkCSS)
+        desktopMode = try c.decodeIfPresent(Bool.self, forKey: .desktopMode)
+        antiRedirectEnabled = try c.decodeIfPresent(Bool.self, forKey: .antiRedirectEnabled) ?? true
+        pageZoom = try c.decodeIfPresent(Double.self, forKey: .pageZoom)
+        autoReaderMode = try c.decodeIfPresent(Bool.self, forKey: .autoReaderMode) ?? false
+        comicStripMode = try c.decodeIfPresent(Bool.self, forKey: .comicStripMode)
+        autoTranslateRU = try c.decodeIfPresent(Bool.self, forKey: .autoTranslateRU) ?? false
+        blockAutoplay = try c.decodeIfPresent(Bool.self, forKey: .blockAutoplay)
+        cameraPermission = try c.decodeIfPresent(SitePermissionPolicy.self, forKey: .cameraPermission) ?? .ask
+        microphonePermission = try c.decodeIfPresent(SitePermissionPolicy.self, forKey: .microphonePermission) ?? .ask
+        geolocationPermission = try c.decodeIfPresent(SitePermissionPolicy.self, forKey: .geolocationPermission) ?? .deny
+        externalAppsPolicy = try c.decodeIfPresent(SitePermissionPolicy.self, forKey: .externalAppsPolicy) ?? .ask
+        downloadsPolicy = try c.decodeIfPresent(SitePermissionPolicy.self, forKey: .downloadsPolicy) ?? .ask
+    }
 }
 
 // MARK: - Browser & Vault Models
