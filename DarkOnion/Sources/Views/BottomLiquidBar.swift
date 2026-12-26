@@ -82,7 +82,10 @@ struct BottomLiquidBar: View {
 
                 HStack(spacing: 8) {
                     Button {
-                        Haptics.light(); onOpenTorSheet()
+                        Haptics.light()
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                            store.showShieldMenu.toggle()
+                        }
                     } label: {
                         OnionShieldGlyph(statusColor: statusDotColor, size: collapsed ? 18 : 21, isLight: isLight, pulsing: tor.phase.isConnecting)
                             .frame(width: 28, height: 28)

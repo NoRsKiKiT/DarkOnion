@@ -80,10 +80,13 @@ final class AppSettings: ObservableObject {
     @Published var wallpaper: WallpaperOption { didSet { save(wallpaper.rawValue, "wallpaper") } }
     @Published var customWallpaperPath: String { didSet { save(customWallpaperPath, "customWallpaperPath") } }
     @Published var wallpaperOpacity: Double { didSet { save(wallpaperOpacity, "wallpaperOpacity") } }
+    @Published var wallpaperBlur: Double { didSet { save(wallpaperBlur, "wallpaperBlur") } }
     @Published var glassOpacity: Double { didSet { save(glassOpacity, "glassOpacity") } }
     @Published var gyroParallaxEnabled: Bool { didSet { save(gyroParallaxEnabled, "gyroParallaxEnabled") } }
     @Published var forceDarkWebsites: Bool { didSet { save(forceDarkWebsites, "forceDarkWebsites") } }
     @Published var comicBrightnessDimmer: Double { didSet { save(comicBrightnessDimmer, "comicBrightnessDimmer") } }
+    @Published var comicStripMode: Bool { didSet { save(comicStripMode, "comicStripMode") } }
+    @Published var comicTapTurnPages: Bool { didSet { save(comicTapTurnPages, "comicTapTurnPages") } }
     @Published var selectedAppIcon: AlternateIconChoice { didSet { save(selectedAppIcon.rawValue, "selectedAppIcon") } }
     @Published var hapticsEnabled: Bool { didSet { save(hapticsEnabled, "hapticsEnabled") } }
     @Published var reducedMotionOverride: Bool { didSet { save(reducedMotionOverride, "reducedMotionOverride") } }
@@ -146,10 +149,13 @@ final class AppSettings: ObservableObject {
             "wallpaper": WallpaperOption.titanium.rawValue,
             "customWallpaperPath": "",
             "wallpaperOpacity": 0.92,
+            "wallpaperBlur": 0.0,
             "glassOpacity": 0.56,
             "gyroParallaxEnabled": true,
             "forceDarkWebsites": false,
             "comicBrightnessDimmer": 0.0,
+            "comicStripMode": false,
+            "comicTapTurnPages": false,
             "selectedAppIcon": AlternateIconChoice.obsidian.rawValue,
             "hapticsEnabled": true,
             "reducedMotionOverride": false,
@@ -231,10 +237,13 @@ final class AppSettings: ObservableObject {
         wallpaper = WallpaperOption(rawValue: defaults.string(forKey: "wallpaper") ?? "") ?? .titanium
         customWallpaperPath = defaults.string(forKey: "customWallpaperPath") ?? ""
         wallpaperOpacity = defaults.double(forKey: "wallpaperOpacity")
+        wallpaperBlur = defaults.double(forKey: "wallpaperBlur")
         glassOpacity = defaults.double(forKey: "glassOpacity")
         gyroParallaxEnabled = defaults.bool(forKey: "gyroParallaxEnabled")
         forceDarkWebsites = defaults.bool(forKey: "forceDarkWebsites")
         comicBrightnessDimmer = defaults.double(forKey: "comicBrightnessDimmer")
+        comicStripMode = defaults.bool(forKey: "comicStripMode")
+        comicTapTurnPages = defaults.bool(forKey: "comicTapTurnPages")
         selectedAppIcon = AlternateIconChoice(rawValue: defaults.string(forKey: "selectedAppIcon") ?? "") ?? .obsidian
         hapticsEnabled = defaults.bool(forKey: "hapticsEnabled")
         reducedMotionOverride = defaults.bool(forKey: "reducedMotionOverride")

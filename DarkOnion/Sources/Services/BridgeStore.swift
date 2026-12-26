@@ -49,15 +49,21 @@ final class BridgeStore: ObservableObject {
     }
 
     func seedFromBundle() {
-        guard let url = Bundle.main.url(forResource: "bridges_ru", withExtension: "txt"),
+        guard let url = Bundle.main.url(forResource: "bridges_ru", withExtension: nil) ?? Bundle.main.url(forResource: "bridges_ru", withExtension: "txt"),
               let content = try? String(contentsOf: url, encoding: .utf8) else { return }
         let parsed = Self.parseBridgeLines(content, isCustom: false)
         guard !parsed.isEmpty else { return }
         bridges = parsed
-        var count = 0
-        for idx in bridges.indices where bridges[idx].transport == .obfs4 && count < 3 {
-            bridges[idx].isSelected = true
-            count += 1
+        var obfsCount = 0
+        var wtCount = 0
+        for idx in bridges.indices {
+            if bridges[idx].transport == .obfs4 && obfsCount < 18 {
+                bridges[idx].isSelected = true
+                obfsCount += 1
+            } else if bridges[idx].transport == .webtunnel && wtCount < 4 {
+                bridges[idx].isSelected = true
+                wtCount += 1
+            }
         }
         lastSourceName = "Встроенная база РФ"
         save()

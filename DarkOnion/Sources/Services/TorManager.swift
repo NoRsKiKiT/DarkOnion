@@ -144,10 +144,14 @@ final class TorManager: ObservableObject {
 
     private var connectAttemptID = UUID()
     private var isControllerAuthenticated = false
+    private var forceBridgesFallback = false
+    private var lastBootstrapLogKey = ""
 
     func connect(resetFailover: Bool = true) {
         if resetFailover {
             failoverAttempts = 0
+            forceBridgesFallback = false
+            lastBootstrapLogKey = ""
             BridgeStore.shared.resetFailoverMemory()
         }
         connectTask?.cancel()
@@ -187,7 +191,7 @@ final class TorManager: ObservableObject {
         switch settings.torMode {
         case .vpnDirect: useBridges = false
         case .bridges: useBridges = true
-        case .auto: useBridges = !isExternalVPNActive
+        case .auto: useBridges = !isExternalVPNActive || forceBridgesFallback
         case .customSocks5: useBridges = false
         }
 
@@ -440,9 +444,27 @@ final class TorManager: ObservableObject {
 
     private func scheduleFailoverWatchdogIfNeeded(useBridges: Bool, settings: AppSettings, attemptID: UUID) {
         failoverWatchdog?.cancel()
+        if !useBridges && settings.torMode == .auto {
+            // Commercial VPNs / DPI frequently drop direct Tor relay handshakes (stuck at 10% "Connected to a relay").
+            // Automatically pivot to bridges if direct VPN+Tor stalls below 25% for 14 seconds!
+            failoverWatchdog = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 14_000_000_000)
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    guard let self, self.connectAttemptID == attemptID, !self.phase.isConnected else { return }
+                    if case .connecting(let p, _) = self.phase, p >= 25 { return }
+                    self.syncTorLogFile()
+                    self.forceBridgesFallback = true
+                    self.appendLog("VPN / сеть режет прямой Tor → авто-переключение на мосты…")
+                    BrowserStore.shared.showToast(L10n.t("Прямой Tor заблокирован → включаем мосты…", "Direct Tor stalled → switching to bridges…"), symbol: "antenna.radiowaves.left.and.right", style: .warning)
+                    self.connect(resetFailover: false)
+                }
+            }
+            return
+        }
         guard useBridges && settings.autoFailoverBridges && failoverAttempts < 3 else { return }
         failoverWatchdog = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 45_000_000_000)
+            try? await Task.sleep(nanoseconds: 40_000_000_000)
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self, self.connectAttemptID == attemptID, !self.phase.isConnected else { return }
@@ -451,7 +473,7 @@ final class TorManager: ObservableObject {
                 let next = BridgeStore.shared.pickFailoverBridges(afterFailed: self.attemptedBridges, network: self.currentNetworkKind)
                 if !next.isEmpty {
                     self.failoverAttempts += 1
-                    self.appendLog("Мост не ответил за 45с → авто-переключение (#\(self.failoverAttempts))")
+                    self.appendLog("Мост не ответил за 40с → авто-переключение (#\(self.failoverAttempts))")
                     BrowserStore.shared.showToast("Смена моста на резервный…", symbol: "arrow.triangle.2.circlepath", style: .warning)
                     self.connect(resetFailover: false)
                 }
@@ -592,7 +614,11 @@ final class TorManager: ObservableObject {
                         self.phase = .connecting(progress: max(12, progress), summary: Self.localizeBootstrap(summary))
                         self.syncLiveActivity()
                     }
-                    self.appendLog("Bootstrap \(progress)% — \(summary)")
+                    let logKey = "\(progress):\(summary)"
+                    if logKey != self.lastBootstrapLogKey {
+                        self.lastBootstrapLogKey = logKey
+                        self.appendLog("Bootstrap \(progress)% — \(summary)")
+                    }
                 }
             }
             return true

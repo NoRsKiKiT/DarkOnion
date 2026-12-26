@@ -85,6 +85,47 @@ struct RootBrowserView: View {
                     )
                 }
 
+                // Optional comic reader edge tap zones (smooth page-down / page-up)
+                if settings.comicTapTurnPages && store.activeTab?.url != nil && !store.isEditingAddress && !store.showShieldMenu {
+                    HStack(spacing: 0) {
+                        Color.clear
+                            .frame(width: 54)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                Haptics.light()
+                                NotificationCenter.default.post(name: .darkOnionComicScroll, object: -1)
+                            }
+                        Spacer()
+                        Color.clear
+                            .frame(width: 54)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                Haptics.light()
+                                NotificationCenter.default.post(name: .darkOnionComicScroll, object: 1)
+                            }
+                    }
+                    .padding(.top, 60)
+                    .padding(.bottom, metrics.bottomBarCapsuleHeight + 28)
+                }
+
+                // Floating iOS Liquid Glass Shield Menu (photo-3.jpg style)
+                if store.showShieldMenu {
+                    ZStack(alignment: .bottomLeading) {
+                        Color.black.opacity(settings.themeMode == .light ? 0.14 : 0.34)
+                            .ignoresSafeArea()
+                            .onTapGesture {
+                                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                                    store.showShieldMenu = false
+                                }
+                            }
+                        shieldGlassPopoverMenu(metrics: metrics)
+                            .padding(.leading, metrics.horizontalPadding + (metrics.isCompact ? 42 : 48))
+                            .padding(.bottom, metrics.bottomBarCapsuleHeight + metrics.bottomBarPaddingBottom + 18)
+                            .transition(.scale(scale: 0.86, anchor: .bottomLeading).combined(with: .opacity))
+                    }
+                    .zIndex(22)
+                }
+
                 if store.isEditingAddress {
                     AddressEditorOverlay(store: store, settings: settings, onVoiceTap: { startVoiceInput() })
                         .transition(.opacity)
@@ -336,4 +377,166 @@ struct RootBrowserView: View {
         }
         .buttonStyle(LiquidPressStyle())
     }
+
+    // MARK: - iOS Liquid Glass Floating Shield Menu (photo-3.jpg style)
+
+    private func shieldGlassPopoverMenu(metrics: DeviceMetrics) -> some View {
+        let isLight = settings.themeMode == .light
+        let fg: Color = isLight ? Color(hex: "1C1C1E") : .white
+        let subFg: Color = isLight ? Color.black.opacity(0.55) : Color.white.opacity(0.62)
+        let divColor: Color = isLight ? Color.black.opacity(0.10) : Color.white.opacity(0.14)
+        let hasWebPage = store.activeTab?.url != nil
+        let statusColor: Color = tor.phase.isConnected ? ThemePalette.online : (tor.phase.isConnecting ? ThemePalette.warning : (tor.phase.isErrorColor ? ThemePalette.danger : subFg))
+
+        return VStack(alignment: .leading, spacing: 0) {
+            // Tor quick toggle
+            shieldMenuRow(
+                symbol: "power",
+                title: tor.phase.isConnected ? L10n.t("Выключить Tor", "Disconnect Tor") : (tor.phase.isConnecting ? L10n.t("Остановить Tor…", "Cancel Tor…") : L10n.t("Включить Tor", "Connect Tor")),
+                trailingDot: statusColor,
+                fg: fg
+            ) {
+                closeShieldMenu()
+                tor.toggleConnection()
+            }
+            Divider().background(divColor).padding(.horizontal, 14)
+
+            shieldMenuRow(
+                symbol: "shield.lefthalf.filled",
+                title: L10n.t("Управление Tor и мосты…", "Tor Control & Bridges…"),
+                fg: fg
+            ) {
+                closeShieldMenu()
+                store.showTorSheet = true
+            }
+
+            if tor.phase.isConnected {
+                shieldMenuRow(
+                    symbol: "arrow.triangle.2.circlepath",
+                    title: L10n.t("Новая цепочка (сменить IP)", "New Circuit (Rotate IP)"),
+                    fg: fg
+                ) {
+                    closeShieldMenu()
+                    tor.requestNewCircuit()
+                }
+            }
+
+            Divider().background(divColor).padding(.horizontal, 14)
+
+            // AdBlock / Cookies / Comic mode toggles
+            shieldMenuRow(
+                symbol: settings.adBlockMode == .off ? "hand.raised.slash" : "hand.raised",
+                title: settings.adBlockMode == .off ? L10n.t("Включить AdBlock Premium", "Enable AdBlock Premium") : L10n.t("Выключить правила блокировки", "Disable AdBlock Rules"),
+                fg: fg
+            ) {
+                settings.adBlockMode = (settings.adBlockMode == .off) ? .premium : .off
+                closeShieldMenu()
+                store.reloadCommand?()
+                store.showToast(settings.adBlockMode == .off ? L10n.t("AdBlock выключен", "AdBlock off") : L10n.t("AdBlock Premium включён", "AdBlock Premium on"), symbol: "hand.raised.fill", style: .info)
+            }
+
+            shieldMenuRow(
+                symbol: settings.cookieBannerMode == .off ? "eye" : "eye.slash",
+                title: settings.cookieBannerMode == .off ? L10n.t("Скрывать cookie-баннеры", "Hide Cookie Banners") : L10n.t("Показывать cookie-баннеры", "Show Cookie Banners"),
+                fg: fg
+            ) {
+                settings.cookieBannerMode = (settings.cookieBannerMode == .off) ? .strict : .off
+                closeShieldMenu()
+                store.reloadCommand?()
+            }
+
+            shieldMenuRow(
+                symbol: settings.comicStripMode ? "rectangle.split.1x2.fill" : "rectangle.split.1x2",
+                title: settings.comicStripMode ? L10n.t("Отключить ленту комиксов", "Disable Seamless Strip") : L10n.t("Лента комиксов без отступов", "Seamless Comic Strip"),
+                fg: fg
+            ) {
+                settings.comicStripMode.toggle()
+                store.applyComicStripCommand?(settings.comicStripMode)
+                closeShieldMenu()
+            }
+
+            if hasWebPage {
+                Divider().background(divColor).padding(.horizontal, 14)
+
+                shieldMenuRow(
+                    symbol: "slider.horizontal.3",
+                    title: L10n.t("Настройки веб-сайта…", "Website Settings…"),
+                    fg: fg
+                ) {
+                    closeShieldMenu()
+                    store.showPerSiteSheet = true
+                }
+
+                shieldMenuRow(
+                    symbol: "lock.shield",
+                    title: L10n.t("Безопасность сайта…", "Site Security…"),
+                    fg: fg
+                ) {
+                    closeShieldMenu()
+                    store.showSiteSecurity = true
+                }
+            }
+        }
+        .padding(.vertical, 8)
+        .frame(width: min(296, metrics.width - 44))
+        .background {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .fill(isLight ? Color.white.opacity(0.45) : Color(hex: "1C1C1E").opacity(0.56))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .strokeBorder(isLight ? Color.black.opacity(0.10) : Color.white.opacity(0.22), lineWidth: 0.75)
+                )
+        }
+        .shadow(color: .black.opacity(isLight ? 0.16 : 0.48), radius: 24, y: 10)
+    }
+
+    private func shieldMenuRow(symbol: String, title: String, trailingDot: Color? = nil, fg: Color, action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.light()
+            action()
+        } label: {
+            HStack(spacing: 13) {
+                Image(systemName: symbol)
+                    .font(.system(size: 17, weight: .regular))
+                    .foregroundStyle(fg.opacity(0.92))
+                    .frame(width: 24, alignment: .center)
+                Text(title)
+                    .font(ThemePalette.uiFont(15.5, weight: .regular))
+                    .foregroundStyle(fg)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                if let trailingDot {
+                    Circle()
+                        .fill(trailingDot)
+                        .frame(width: 8, height: 8)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 11)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func closeShieldMenu() {
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+            store.showShieldMenu = false
+        }
+    }
+}
+
+private extension TorConnectionPhase {
+    var isErrorColor: Bool {
+        if case .error = self { return true }
+        return false
+    }
+}
+
+extension Notification.Name {
+    static let darkOnionComicScroll = Notification.Name("darkOnionComicScroll")
 }

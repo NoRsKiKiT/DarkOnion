@@ -124,6 +124,9 @@ struct WebViewContainer: UIViewRepresentable {
         if darkOn {
             ucc.addUserScript(WKUserScript(source: ContentBlockerService.forceDarkOLEDUserScriptSource(dimmer: settings.comicBrightnessDimmer), injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         }
+        if settings.comicStripMode {
+            ucc.addUserScript(WKUserScript(source: ContentBlockerService.comicStripScriptSource, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        }
         if effectiveAdBlock != .off {
             if let cached = ContentBlockerService.shared.cachedRuleList(mode: effectiveAdBlock) {
                 ucc.add(cached)
@@ -195,6 +198,7 @@ struct WebViewContainer: UIViewRepresentable {
         private var lastTouchedImageAt: Date = .distantPast
         private var lastContextMenuAt: Date = .distantPast
         private var lastEmittedProgress: Double = -1
+        private var comicScrollObserver: NSObjectProtocol?
 
         init(_ parent: WebViewContainer) { self.parent = parent }
 
@@ -204,6 +208,10 @@ struct WebViewContainer: UIViewRepresentable {
             backObs?.invalidate(); backObs = nil
             forwardObs?.invalidate(); forwardObs = nil
             titleObs?.invalidate(); titleObs = nil
+            if let obs = comicScrollObserver {
+                NotificationCenter.default.removeObserver(obs)
+                comicScrollObserver = nil
+            }
         }
 
         func observe(_ webView: WKWebView) {
@@ -243,6 +251,18 @@ struct WebViewContainer: UIViewRepresentable {
                     self.parent.store.updateTabMeta(tabID: tabID, url: u, title: t)
                 }
             }
+            if let old = comicScrollObserver {
+                NotificationCenter.default.removeObserver(old)
+            }
+            comicScrollObserver = NotificationCenter.default.addObserver(forName: .darkOnionComicScroll, object: nil, queue: .main) { [weak webView] note in
+                guard let webView, let dir = note.object as? Int else { return }
+                let sv = webView.scrollView
+                let step = sv.bounds.height * 0.86
+                let minY = -sv.adjustedContentInset.top
+                let maxY = max(minY, sv.contentSize.height - sv.bounds.height + sv.adjustedContentInset.bottom)
+                let targetY = max(minY, min(maxY, sv.contentOffset.y + CGFloat(dir) * step))
+                sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: targetY), animated: true)
+            }
         }
 
         func attachHandlers(to webView: WKWebView) {
@@ -254,6 +274,22 @@ struct WebViewContainer: UIViewRepresentable {
             store.goForwardCommand = { [weak webView] in webView?.goForward() }
             store.navigateCommand = { [weak webView] url in webView?.load(URLRequest(url: url)) }
             store.toggleDarkCSSCommand = { [weak self, weak webView] on in guard let webView else { return }; self?.applyDarkCSS(on: webView, enabled: on) }
+            store.applyComicStripCommand = { [weak webView] on in
+                guard let webView else { return }
+                if on {
+                    webView.evaluateJavaScript(ContentBlockerService.comicStripScriptSource, completionHandler: nil)
+                } else {
+                    webView.evaluateJavaScript("var el=document.getElementById('darkonion-comic-strip'); if(el) el.remove();", completionHandler: nil)
+                }
+            }
+            store.listAllVideosCommand = { [weak webView] in
+                webView?.evaluateJavaScript("window.__darkOnionListAllVideos && window.__darkOnionListAllVideos();", completionHandler: nil)
+            }
+            store.clearCacheCommand = { [weak webView] in
+                guard let webView else { return }
+                let types: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeOfflineWebApplicationCache]
+                webView.configuration.websiteDataStore.removeData(ofTypes: types, modifiedSince: .distantPast) {}
+            }
             store.videoSeekCommand = { [weak webView] delta in webView?.evaluateJavaScript("window.__darkOnionSeek && window.__darkOnionSeek(\(delta));", completionHandler: nil) }
             store.videoSpeedCommand = { [weak webView] rate in webView?.evaluateJavaScript("window.__darkOnionSetSpeed && window.__darkOnionSetSpeed(\(rate));", completionHandler: nil) }
             store.videoPiPCommand = { [weak webView] in webView?.evaluateJavaScript("window.__darkOnionTogglePiP && window.__darkOnionTogglePiP();", completionHandler: nil) }
@@ -525,6 +561,22 @@ struct WebViewContainer: UIViewRepresentable {
                     self.parent.store.cancelVideoHUDAutoHide()
                     self.parent.store.applySelectedVideo(dict: dict["selectedVideo"] as? [String: Any])
                     self.parent.store.showVideoDownloader = true
+                }
+                if let rawAll = dict["allVideoStreams"] as? [[String: Any]] {
+                    var list: [DetectedVideoItem] = []
+                    for entry in rawAll {
+                        guard let u = entry["url"] as? String, !u.isEmpty else { continue }
+                        let lower = u.lowercased()
+                        let fmt: VideoStreamFormat = lower.contains(".m3u8") ? .hls : (lower.contains(".webm") ? .webm : (lower.contains(".mov") ? .mov : (lower.contains(".m4v") ? .m4v : .mp4)))
+                        let title = ((entry["title"] as? String) ?? "Video").trimmingCharacters(in: .whitespacesAndNewlines)
+                        let host = ((entry["host"] as? String) ?? "").replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
+                        let hint = (entry["hint"] as? String) ?? ""
+                        list.append(DetectedVideoItem(id: u, urlString: u, title: title.isEmpty ? "Video" : title, format: fmt, qualityHint: hint, pageHost: host))
+                    }
+                    self.parent.store.fallbackVideoStreams = list
+                    if list.isEmpty {
+                        self.parent.store.showToast(L10n.t("Потоки не найдены — попробуйте запустить видео", "No streams found — play the video first"), symbol: "film", style: .info)
+                    }
                 }
                 if let imgStr = dict["touchedImage"] as? String {
                     if imgStr.isEmpty {

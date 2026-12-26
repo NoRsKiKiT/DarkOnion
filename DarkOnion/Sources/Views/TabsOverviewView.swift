@@ -14,6 +14,8 @@ struct TabsOverviewView: View {
     @State private var draggingTabID: UUID?
     @State private var tagPickerTab: TabItem?
     @State private var customTagName = ""
+    @State private var isCardSwiping = false
+    @Namespace private var scopeNamespace
 
     private var isLight: Bool { settings.themeMode == .light }
     private var primary: Color { ThemePalette.primaryText(highContrast: true) }
@@ -49,7 +51,7 @@ struct TabsOverviewView: View {
         ZStack(alignment: .bottom) {
             bg.ignoresSafeArea()
                 .contentShape(Rectangle())
-                .gesture(emptySpaceScopeSwipeGesture)
+                .simultaneousGesture(emptySpaceScopeSwipeGesture)
 
             VStack(spacing: 12) {
                 // Clean Safari Top Header
@@ -57,9 +59,9 @@ struct TabsOverviewView: View {
                     .padding(.horizontal, 18)
                     .padding(.top, 14)
 
-                // Safari Tab Groups Switcher (Обычные | Инкогнито | porno)
+                // Larger Safari Tab Groups Switcher (Обычные | Инкогнито | porno)
                 groupSwitcherBar
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 14)
 
                 if showSearchField && !(selectedScope == .vault && !vaultAuth.isUnlocked) {
                     searchFieldBar
@@ -72,7 +74,7 @@ struct TabsOverviewView: View {
                     vaultLockGateView
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .contentShape(Rectangle())
-                        .gesture(emptySpaceScopeSwipeGesture)
+                        .simultaneousGesture(emptySpaceScopeSwipeGesture)
                 } else {
                     tabsScrollArea
                 }
@@ -174,7 +176,7 @@ struct TabsOverviewView: View {
         }
     }
 
-    // MARK: - Safari Tab Groups Switcher
+    // MARK: - Safari Tab Groups Switcher (Larger, Smooth Sliding Capsule)
 
     private var groupSwitcherBar: some View {
         HStack(spacing: 5) {
@@ -182,7 +184,7 @@ struct TabsOverviewView: View {
             scopePill(.incognito, label: L10n.t("Инкогнито", "Private"), symbol: "eyeglasses")
             scopePill(.vault, label: settings.effectiveVaultName, symbol: vaultAuth.isUnlocked ? "lock.open.fill" : "lock.fill")
         }
-        .padding(4)
+        .padding(5)
         .background(
             Capsule()
                 .fill(surface)
@@ -195,17 +197,25 @@ struct TabsOverviewView: View {
         return Button {
             switchScope(to: scope)
         } label: {
-            HStack(spacing: 5) {
-                Image(systemName: symbol)
-                    .font(.system(size: 11.5, weight: .semibold))
-                Text(label)
-                    .font(ThemePalette.uiFont(12.5, weight: .semibold))
-                    .lineLimit(1)
+            ZStack {
+                if active {
+                    Capsule()
+                        .fill(isLight ? Color.black : Color.white)
+                        .matchedGeometryEffect(id: "scopeActivePill", in: scopeNamespace)
+                }
+                HStack(spacing: 6) {
+                    Image(systemName: symbol)
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Text(label)
+                        .font(ThemePalette.uiFont(13.5, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                }
+                .foregroundStyle(active ? (isLight ? .white : .black) : primary.opacity(0.80))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 11.5)
             }
-            .foregroundStyle(active ? (isLight ? .white : .black) : primary.opacity(0.76))
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-            .background(Capsule().fill(active ? (isLight ? Color.black : Color.white) : Color.clear))
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
     }
@@ -217,7 +227,7 @@ struct TabsOverviewView: View {
         if selectedScope == .vault && target != .vault {
             vaultAuth.lock()
         }
-        withAnimation(Motion.snappy(reduced: settings.reducedMotionOverride)) {
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
             selectedScope = target
             vaultSearch = ""
             showSearchField = false
@@ -228,14 +238,17 @@ struct TabsOverviewView: View {
     }
 
     private var emptySpaceScopeSwipeGesture: some Gesture {
-        DragGesture(minimumDistance: 36)
+        DragGesture(minimumDistance: 30, coordinateSpace: .global)
             .onEnded { v in
-                guard abs(v.translation.width) > 65, abs(v.translation.width) > abs(v.translation.height) * 1.35 else { return }
+                guard !isCardSwiping, draggingTabID == nil else { return }
+                let dx = v.translation.width
+                let dy = v.translation.height
+                guard abs(dx) > 55, abs(dx) > abs(dy) * 1.25 else { return }
                 let order: [TabScope] = [.regular, .incognito, .vault]
                 guard let idx = order.firstIndex(of: selectedScope) else { return }
-                if v.translation.width < 0 && idx < order.count - 1 {
+                if dx < 0 && idx < order.count - 1 {
                     switchScope(to: order[idx + 1])
-                } else if v.translation.width > 0 && idx > 0 {
+                } else if dx > 0 && idx > 0 {
                     switchScope(to: order[idx - 1])
                 }
             }
@@ -278,11 +291,10 @@ struct TabsOverviewView: View {
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 40)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.top, 96)
+                .frame(maxWidth: .infinity, minHeight: 420)
+                .padding(.top, 40)
                 .padding(.bottom, 140)
                 .contentShape(Rectangle())
-                .gesture(emptySpaceScopeSwipeGesture)
             } else {
                 LazyVGrid(columns: gridColumns, spacing: 18) {
                     ForEach(visibleTabs) { tab in
@@ -293,6 +305,7 @@ struct TabsOverviewView: View {
                             store: store,
                             settings: settings,
                             isLight: isLight,
+                            isAnyCardSwiping: $isCardSwiping,
                             onSelect: {
                                 store.selectTab(tab)
                                 if tab.scope != .vault {
@@ -325,11 +338,9 @@ struct TabsOverviewView: View {
                 .padding(.bottom, 118) // generous clearance above floating glass dock
             }
         }
-        .background(
-            Color.clear
-                .contentShape(Rectangle())
-                .gesture(emptySpaceScopeSwipeGesture)
-        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .simultaneousGesture(emptySpaceScopeSwipeGesture)
     }
 
     // MARK: - Face ID Gate
@@ -452,7 +463,7 @@ struct TabsOverviewView: View {
     }
 }
 
-// MARK: - Safari Variant-A Card (Real Preview + Corner × + Swipe Close + Inline Tag Under Link)
+// MARK: - Safari Variant-A Card (Real Preview + Corner × + Smooth Both-Way Swipe Close + Inline Tag Under Link)
 
 private struct SafariTabCard: View {
     let tab: TabItem
@@ -461,10 +472,13 @@ private struct SafariTabCard: View {
     @ObservedObject var store: BrowserStore
     @ObservedObject var settings: AppSettings
     let isLight: Bool
+    @Binding var isAnyCardSwiping: Bool
     let onSelect: () -> Void
     let onOpenTags: () -> Void
 
     @State private var dragOffsetX: CGFloat = 0
+    @State private var isClosing = false
+    @State private var lockedAxis: Axis?
 
     private var primary: Color { ThemePalette.primaryText(highContrast: true) }
     private var secondary: Color { ThemePalette.secondaryText(highContrast: true) }
@@ -540,13 +554,16 @@ private struct SafariTabCard: View {
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .strokeBorder(
-                        isActive ? (isLight ? Color.black : Color.white) : ThemePalette.hairline(),
-                        lineWidth: isActive ? 2.0 : 0.7
+                        isActive ? settings.accentPalette.color : ThemePalette.hairline(),
+                        lineWidth: isActive ? 2.2 : 0.7
                     )
             )
             .shadow(color: .black.opacity(isLight ? 0.10 : 0.35), radius: 8, y: 4)
             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .onTapGesture { onSelect() }
+            .onTapGesture {
+                guard !isClosing && abs(dragOffsetX) < 8 else { return }
+                onSelect()
+            }
 
             // Title + Link/Domain
             VStack(alignment: .leading, spacing: 1.5) {
@@ -595,26 +612,51 @@ private struct SafariTabCard: View {
             }
         }
         .offset(x: dragOffsetX)
-        .opacity(max(0.25, 1.0 - abs(dragOffsetX) / 220.0))
-        .gesture(
-            DragGesture(minimumDistance: 16)
+        .opacity(isClosing ? 0 : max(0.22, 1.0 - abs(dragOffsetX) / 220.0))
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 14, coordinateSpace: .global)
                 .onChanged { v in
-                    guard abs(v.translation.width) > abs(v.translation.height) * 1.1 else { return }
-                    // Pinned tabs rubber-band resist accidental swipe!
-                    dragOffsetX = tab.isPinned ? v.translation.width * 0.20 : v.translation.width
+                    guard !isClosing else { return }
+                    let dx = v.translation.width
+                    let dy = v.translation.height
+                    if lockedAxis == nil {
+                        if abs(dx) > 10 || abs(dy) > 10 {
+                            lockedAxis = (abs(dx) > abs(dy) * 1.1) ? .horizontal : .vertical
+                        }
+                    }
+                    guard lockedAxis == .horizontal else { return }
+                    isAnyCardSwiping = true
+                    dragOffsetX = tab.isPinned ? dx * 0.18 : dx
                 }
                 .onEnded { v in
+                    let wasHorizontal = (lockedAxis == .horizontal)
+                    lockedAxis = nil
+                    guard wasHorizontal, !isClosing else {
+                        isAnyCardSwiping = false
+                        return
+                    }
+                    let dx = v.translation.width
+                    let pred = v.predictedEndTranslation.width
                     if tab.isPinned {
-                        if abs(v.translation.width) > 44 { Haptics.warning() }
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.65)) { dragOffsetX = 0 }
-                    } else if abs(v.translation.width) > 85 {
-                        let direction: CGFloat = v.translation.width > 0 ? 1 : -1
-                        withAnimation(.easeOut(duration: 0.16)) { dragOffsetX = direction * 260 }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
-                            store.closeTab(tab) // Immediate close, NO Undo toast
+                        if abs(dx) > 40 { Haptics.warning() }
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.7)) { dragOffsetX = 0 }
+                    } else if abs(dx) > 68 || abs(pred) > 125 {
+                        isClosing = true
+                        let direction: CGFloat = (abs(pred) > abs(dx) ? pred : dx) >= 0 ? 1 : -1
+                        Haptics.soft()
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            dragOffsetX = direction * 290
                         }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+                            isAnyCardSwiping = false
+                            store.closeTab(tab)
+                        }
+                        return
                     } else {
                         withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) { dragOffsetX = 0 }
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                        isAnyCardSwiping = false
                     }
                 }
         )

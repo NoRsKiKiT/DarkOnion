@@ -726,17 +726,54 @@ struct VideoDownloaderSheet: View {
                     }
                 } else {
                     Section {
-                        VStack(spacing: 8) {
+                        VStack(spacing: 10) {
                             Image(systemName: "play.rectangle")
                                 .font(.system(size: 32, weight: .light))
                                 .foregroundStyle(.secondary)
-                            Text(L10n.t("Нажмите кнопку загрузки прямо на нужном видео или запустите его", "Tap the download button directly on the video you want, or start playing it"))
+                            Text(L10n.t("Нажмите кнопку загрузки прямо на нужном видео или запустите поиск потоков", "Tap download on the video you want, or scan this page for streams"))
                                 .font(ThemePalette.uiFont(13))
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
+                            Button {
+                                Haptics.light()
+                                store.listAllVideosCommand?()
+                            } label: {
+                                Label(L10n.t("Найти потоки на странице", "Find Streams on Page"), systemImage: "dot.radiowaves.left.and.right")
+                                    .font(ThemePalette.uiFont(13, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    .background(Capsule().fill(settings.accentPalette.color))
+                            }
+                            .buttonStyle(LiquidPressStyle())
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 18)
+                        .padding(.vertical, 14)
+                        .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
+                    }
+                }
+
+                if !store.fallbackVideoStreams.isEmpty {
+                    Section(L10n.t("НАЙДЕННЫЕ ПОТОКИ (\(store.fallbackVideoStreams.count))", "DETECTED STREAMS (\(store.fallbackVideoStreams.count))")) {
+                        ForEach(store.fallbackVideoStreams) { item in
+                            videoRow(item, sourceVariants: [])
+                                .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
+                        }
+                    }
+                } else if store.selectedVideoForDownload != nil {
+                    Section {
+                        Button {
+                            Haptics.light()
+                            store.listAllVideosCommand?()
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "magnifyingglass")
+                                    .foregroundStyle(settings.accentPalette.color)
+                                Text(L10n.t("Не то видео? Найти все потоки страницы", "Wrong video? Scan all page streams"))
+                                    .font(ThemePalette.uiFont(13.5, weight: .medium))
+                                    .foregroundStyle(ThemePalette.primaryText(highContrast: true))
+                            }
+                        }
                         .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
                     }
                 }
@@ -759,7 +796,7 @@ struct VideoDownloaderSheet: View {
                                 manualURL = ""
                             }
                             .fontWeight(.semibold)
-                            .foregroundStyle(Color(hex: "0A84FF"))
+                            .foregroundStyle(settings.accentPalette.color)
                             .disabled(manualURL.trimmingCharacters(in: .whitespaces).isEmpty)
                         }
                         .padding(.top, 4)
@@ -790,6 +827,9 @@ struct VideoDownloaderSheet: View {
             if let selected = store.selectedVideoForDownload, selected.format == .hls {
                 loadHLSQualities(for: selected)
             }
+        }
+        .onDisappear {
+            store.fallbackVideoStreams = []
         }
     }
 

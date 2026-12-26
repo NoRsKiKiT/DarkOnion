@@ -331,6 +331,37 @@ final class ContentBlockerService {
         notifyVideo({ openVideoDownloader: true, selectedVideo: payload });
         return !!payload;
       };
+      // On-demand fallback stream scanner (only when user taps "Find streams on page")
+      window.__darkOnionListAllVideos = function() {
+        var seen = {};
+        var results = [];
+        function add(rawUrl, title, hint) {
+          var abs = toHttpUrl(rawUrl);
+          if (!abs || nonMediaRe.test(abs) || seen[abs]) return;
+          seen[abs] = true;
+          results.push({ url: abs, title: (title || document.title || location.hostname || 'Video').slice(0, 90), host: location.hostname || '', hint: hint || '' });
+        }
+        var vs = document.querySelectorAll('video');
+        for (var i = 0; i < vs.length; i++) {
+          var p = extractVideoPayload(vs[i]);
+          if (p && p.variants) {
+            for (var j = 0; j < p.variants.length; j++) add(p.variants[j].url, p.title, p.variants[j].hint);
+          }
+        }
+        for (var k = lastStreamByHint.length - 1; k >= 0; k--) {
+          add(lastStreamByHint[k], fileBaseTitle(lastStreamByHint[k]) || document.title, '');
+        }
+        var perf = scanPerformanceResources();
+        for (var q = 0; q < perf.length; q++) {
+          add(perf[q], fileBaseTitle(perf[q]) || document.title, '');
+        }
+        var anchors = document.querySelectorAll('a[href*=".mp4"], a[href*=".m3u8"], a[href*=".webm"], a[href*=".mov"]');
+        for (var a = 0; a < anchors.length && results.length < 20; a++) {
+          add(anchors[a].href, (anchors[a].textContent || '').trim() || fileBaseTitle(anchors[a].href), '');
+        }
+        notifyVideo({ allVideoStreams: results.slice(0, 20) });
+        return results.length;
+      };
       function scanVideos() {
         if (!document.querySelectorAll) return;
         var videos = document.querySelectorAll('video');
@@ -539,6 +570,30 @@ final class ContentBlockerService {
       document.addEventListener('contextmenu', track, { capture: true, passive: true });
     })();
     """#
+
+    static let comicStripScriptSource: String = """
+    (function() {
+      if (document.getElementById('darkonion-comic-strip')) return;
+      var style = document.createElement('style');
+      style.id = 'darkonion-comic-strip';
+      style.textContent = `
+        img, picture, figure {
+          display: block !important;
+          margin: 0 auto !important;
+          padding: 0 !important;
+          max-width: 100vw !important;
+          line-height: 0 !important;
+        }
+        figure, .page, .page-break, [class*="page-container"], [class*="chapter-img"], [class*="reader-image"] {
+          margin: 0 !important;
+          padding: 0 !important;
+          gap: 0 !important;
+          border: none !important;
+        }
+      `;
+      (document.head || document.documentElement).appendChild(style);
+    })();
+    """
 
     static func forceDarkOLEDUserScriptSource(dimmer: Double) -> String {
         let clampedDim = max(0.0, min(0.75, dimmer))

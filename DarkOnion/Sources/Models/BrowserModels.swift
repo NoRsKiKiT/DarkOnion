@@ -582,6 +582,10 @@ enum WallpaperOption: String, CaseIterable, Codable, Identifiable {
     case abyss = "WallpaperAbyss"
     case prismDark = "WallpaperPrismDark"
     case deepEmerald = "WallpaperDeepEmerald"
+    case cyberAurora = "WallpaperCyberAurora"
+    case velvetAmethyst = "WallpaperVelvetAmethyst"
+    case graphiteDune = "WallpaperGraphiteDune"
+    case cobaltGlass = "WallpaperCobaltGlass"
     case silverMist = "WallpaperSilverMist"
     case customPhoto = "custom_photo"
     case pureBlack = "pure_black"
@@ -595,6 +599,10 @@ enum WallpaperOption: String, CaseIterable, Codable, Identifiable {
         case .abyss: return "Abyss Glass"
         case .prismDark: return "Prism Dark"
         case .deepEmerald: return "Deep Emerald"
+        case .cyberAurora: return "Emerald Aurora"
+        case .velvetAmethyst: return "Velvet Amethyst"
+        case .graphiteDune: return "Graphite Dune"
+        case .cobaltGlass: return "Cobalt Glass"
         case .silverMist: return "Silver Mist"
         case .customPhoto: return "Из Фото"
         case .pureBlack: return "Чистый цвет"
@@ -608,6 +616,10 @@ enum WallpaperOption: String, CaseIterable, Codable, Identifiable {
         case .abyss: return "Сапфировая грань"
         case .prismDark: return "Оптическая призма"
         case .deepEmerald: return "Тёмный изумруд"
+        case .cyberAurora: return "Северное сияние"
+        case .velvetAmethyst: return "Аметистовый шёлк"
+        case .graphiteDune: return "Графитовая дюна"
+        case .cobaltGlass: return "Кобальтовое стекло"
         case .silverMist: return "Для светлой темы"
         case .customPhoto: return "Свои обои"
         case .pureBlack: return "#000000 / #F5F5F7"
@@ -620,6 +632,9 @@ enum AppAccentPalette: String, CaseIterable, Codable, Identifiable {
     case emerald = "emerald"
     case amethyst = "amethyst"
     case iceBlue = "ice_blue"
+    case iosBlue = "ios_blue"
+    case cyan = "cyan"
+    case rose = "rose"
     case amber = "amber"
     var id: String { rawValue }
     var title: String {
@@ -628,6 +643,9 @@ enum AppAccentPalette: String, CaseIterable, Codable, Identifiable {
         case .emerald: return "Изумруд"
         case .amethyst: return "Аметист"
         case .iceBlue: return "Ледяной"
+        case .iosBlue: return "Синий"
+        case .cyan: return "Бирюза"
+        case .rose: return "Роза"
         case .amber: return "Янтарь"
         }
     }
@@ -637,6 +655,9 @@ enum AppAccentPalette: String, CaseIterable, Codable, Identifiable {
         case .emerald: return Color(hex: "34D399")
         case .amethyst: return Color(hex: "A78BFA")
         case .iceBlue: return Color(hex: "60A5FA")
+        case .iosBlue: return Color(hex: "0A84FF")
+        case .cyan: return Color(hex: "32ADE6")
+        case .rose: return Color(hex: "FF375F")
         case .amber: return Color(hex: "FBBF24")
         }
     }

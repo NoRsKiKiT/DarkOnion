@@ -33,8 +33,10 @@ final class BrowserStore: ObservableObject {
     @Published var detectedVideos: [DetectedVideoItem] = []
     @Published var selectedVideoForDownload: DetectedVideoItem?
     @Published var selectedVideoVariants: [DetectedVideoItem] = []
+    @Published var fallbackVideoStreams: [DetectedVideoItem] = []
 
     // Modals & sheets
+    @Published var showShieldMenu: Bool = false
     @Published var showTorSheet: Bool = false
     @Published var showBridgesSheet: Bool = false
     @Published var showTabsOverview: Bool = false
@@ -88,9 +90,12 @@ final class BrowserStore: ObservableObject {
     var videoSpeedCommand: ((Double) -> Void)?
     var videoPiPCommand: (() -> Void)?
     var toggleDarkCSSCommand: ((Bool) -> Void)?
+    var applyComicStripCommand: ((Bool) -> Void)?
     var clearFindCommand: (() -> Void)?
     var rescanVideosCommand: (() -> Void)?
     var pickActiveVideoCommand: (() -> Void)?
+    var listAllVideosCommand: (() -> Void)?
+    var clearCacheCommand: (() -> Void)?
     var fillLoginCommand: ((String, String) -> Void)?
 
     // Isolated persistent datastore ID for Vault (`porno`) so comics keep login/chapter while isolated from regular tabs

@@ -366,6 +366,48 @@ struct SettingsView: View {
                 Toggle(L10n.t("Тёмный OLED CSS на сайтах", "Force dark CSS on sites"), isOn: $settings.forceDarkWebsites).listRowBackground(rowBg)
             }
 
+            Section(L10n.t("Цвет акцента", "Accent Color")) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 12) {
+                    ForEach(AppAccentPalette.allCases) { pal in
+                        let active = settings.accentPalette == pal
+                        Button {
+                            Haptics.selection()
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                settings.accentPalette = pal
+                            }
+                        } label: {
+                            VStack(spacing: 5) {
+                                Circle()
+                                    .fill(pal.color)
+                                    .frame(width: 32, height: 32)
+                                    .overlay(
+                                        Circle()
+                                            .strokeBorder(active ? textPrimary : Color.clear, lineWidth: 2.2)
+                                            .padding(-3)
+                                    )
+                                Text(pal.title)
+                                    .font(ThemePalette.uiFont(10.5, weight: active ? .semibold : .regular))
+                                    .foregroundStyle(textPrimary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 6)
+                .listRowBackground(rowBg)
+            }
+
+            Section(L10n.t("Читалка комиксов", "Comic Reader")) {
+                Toggle(L10n.t("Лента без отступов", "Seamless vertical strip"), isOn: $settings.comicStripMode)
+                    .onChange(of: settings.comicStripMode) { _, on in
+                        browser.applyComicStripCommand?(on)
+                    }
+                    .listRowBackground(rowBg)
+                Toggle(L10n.t("Тап по краям листает", "Tap left/right edge to scroll"), isOn: $settings.comicTapTurnPages)
+                    .listRowBackground(rowBg)
+            }
+
             Section(L10n.t("Иконка приложения", "App Icon")) {
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 14) {
                     ForEach(AlternateIconChoice.allCases) { choice in
@@ -383,12 +425,12 @@ struct SettingsView: View {
                                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                                .strokeBorder(active ? Color(hex: "0A84FF") : ThemePalette.hairline(), lineWidth: active ? 2.2 : 0.7)
+                                                .strokeBorder(active ? settings.accentPalette.color : ThemePalette.hairline(), lineWidth: active ? 2.2 : 0.7)
                                         )
                                     if active {
                                         Image(systemName: "checkmark.circle.fill")
                                             .font(.system(size: 16))
-                                            .foregroundStyle(.white, Color(hex: "0A84FF"))
+                                            .foregroundStyle(.white, settings.accentPalette.color)
                                             .offset(x: 4, y: -4)
                                     }
                                 }
@@ -421,7 +463,7 @@ struct SettingsView: View {
                     HStack {
                         Text(L10n.t("Толщина шрифта", "Font Weight")).font(ThemePalette.uiFont(14))
                         Spacer()
-                        Text(settings.uiFontWeightTitle).font(ThemePalette.uiFont(13, weight: .semibold)).foregroundStyle(ThemePalette.online)
+                        Text(settings.uiFontWeightTitle).font(ThemePalette.uiFont(13, weight: .semibold)).foregroundStyle(settings.accentPalette.color)
                     }
                     Slider(
                         value: Binding(
@@ -437,7 +479,7 @@ struct SettingsView: View {
                     HStack {
                         Text(L10n.t("Масштаб текста UI", "UI Text Scale")).font(ThemePalette.uiFont(14))
                         Spacer()
-                        Text("\(Int((settings.uiFontScale * 100).rounded()))%").font(.system(size: 13, weight: .semibold, design: .monospaced)).foregroundStyle(ThemePalette.online)
+                        Text("\(Int((settings.uiFontScale * 100).rounded()))%").font(.system(size: 13, weight: .semibold, design: .monospaced)).foregroundStyle(settings.accentPalette.color)
                     }
                     Slider(value: $settings.uiFontScale, in: 0.90...1.20, step: 0.05)
                 }.listRowBackground(rowBg)
@@ -469,7 +511,7 @@ struct SettingsView: View {
             VStack(spacing: 16) {
                 PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
                     HStack(spacing: 12) {
-                        TelegramSquircleIcon(symbol: "photo.on.rectangle.angled", colors: [Color(hex: "0A84FF")], size: 28)
+                        TelegramSquircleIcon(symbol: "photo.on.rectangle.angled", colors: [settings.accentPalette.color], size: 28)
                         Text(L10n.t("Выбрать свои обои из Фото", "Pick custom wallpaper from Photos"))
                             .font(.system(size: 15, weight: .semibold)).foregroundStyle(textPrimary)
                         Spacer()
@@ -505,8 +547,8 @@ struct SettingsView: View {
                                         else { Image(wp.rawValue).resizable().scaledToFill() }
                                     }
                                     .frame(height: 160).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(active ? Color(hex: "0A84FF") : ThemePalette.hairline(), lineWidth: active ? 2.2 : 0.8))
-                                    if active { Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, Color(hex: "0A84FF")).padding(8) }
+                                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(active ? settings.accentPalette.color : ThemePalette.hairline(), lineWidth: active ? 2.2 : 0.8))
+                                    if active { Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, settings.accentPalette.color).padding(8) }
                                 }
                                 Text(wp.title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(textPrimary)
                                 Text(wp.subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
@@ -520,6 +562,10 @@ struct SettingsView: View {
                     VStack(alignment: .leading) {
                         Text("\(L10n.t("Яркость обоев", "Wallpaper opacity")): \(Int(settings.wallpaperOpacity * 100))%").font(.system(size: 13.5)).foregroundStyle(textPrimary)
                         Slider(value: $settings.wallpaperOpacity, in: 0.25...1.0)
+                    }
+                    VStack(alignment: .leading) {
+                        Text("\(L10n.t("Размытие обоев", "Wallpaper blur")): \(Int(settings.wallpaperBlur)) pt").font(.system(size: 13.5)).foregroundStyle(textPrimary)
+                        Slider(value: $settings.wallpaperBlur, in: 0...22, step: 1)
                     }
                     VStack(alignment: .leading) {
                         Text("\(L10n.t("Плотность стекла", "Glass tint")): \(Int(settings.glassOpacity * 100))%").font(.system(size: 13.5)).foregroundStyle(textPrimary)
